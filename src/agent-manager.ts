@@ -476,7 +476,7 @@ export class AgentManager {
     prompt: string,
     signal?: AbortSignal,
   ): Promise<AgentRecord | undefined> {
-    const record = this.agents.get(id);
+    const record = this.resolve(id);
     if (!record?.session) return undefined;
 
     record.status = "running";

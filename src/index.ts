@@ -179,7 +179,7 @@ function formatTaskNotification(record: AgentRecord, resultMaxLen: number): stri
     record.toolCallId ? `<tool-use-id>${escapeXml(record.toolCallId)}</tool-use-id>` : null,
     record.outputFile ? `<output-file>${escapeXml(record.outputFile)}</output-file>` : null,
     `<status>${escapeXml(status)}</status>`,
-    `<summary>Agent "${escapeXml(record.description)}" ${record.status}${getStatusNote(record.status)}</summary>`,
+    `<summary>Agent "${escapeXml(record.name)}" (${escapeXml(record.description)}) ${record.status}${getStatusNote(record.status)}</summary>`,
     `<result>${escapeXml(resultPreview)}</result>`,
     `<usage><total_tokens>${totalTokens}</total_tokens><tool_uses>${record.toolUses}</tool_uses>${ctxXml}${compactXml}<duration_ms>${durationMs}</duration_ms></usage>`,
     `</task-notification>`,
@@ -213,6 +213,7 @@ function buildNotificationDetails(record: AgentRecord, resultMaxLen: number, act
 
   return {
     id: record.id,
+    name: record.name,
     description: record.description,
     status: record.status,
     toolUses: record.toolUses,
@@ -245,8 +246,8 @@ export default function (pi: ExtensionAPI) {
           : d.status === "steered" ? "completed (steered)"
           : "completed";
 
-        // Line 1: icon + agent description + status
-        let line = `${icon} ${theme.bold(d.description)} ${theme.fg("dim", statusText)}`;
+        // Line 1: icon + agent name + description + status
+        let line = `${icon} ${theme.bold(d.name)} ${theme.fg("dim", d.description)} ${theme.fg("dim", statusText)}`;
 
         // Line 2: stats
         const parts: string[] = [];
@@ -385,6 +386,7 @@ export default function (pi: ExtensionAPI) {
       : undefined;
     return {
       id: record.id,
+      name: record.name,
       type: record.type,
       description: record.description,
       result: record.result,
@@ -453,6 +455,22 @@ export default function (pi: ExtensionAPI) {
       reason: info.reason,
       tokensBefore: info.tokensBefore,
       compactionCount: record.compactionCount,
+    });
+  }, (record, wasPending) => {
+    // Close initiated: cancel any held completion nudge and drop from pending groups.
+    cancelNudge(record.id);
+    groupJoin.removeAgent(record.id);
+    agentActivity.delete(record.id);
+    widget.markFinished(record.id);
+    fleet.onAgentFinished(record.id);
+    widget.update();
+    pi.events.emit("subagents:closed", {
+      id: record.id,
+      name: record.name,
+      type: record.type,
+      description: record.description,
+      status: record.status,
+      pending: wasPending,
     });
   });
 
@@ -801,7 +819,7 @@ If the target is already known, use a direct tool — \`read\` for a known path,
 - Trust but verify: an agent's summary describes what it intended to do, not necessarily what it did. When an agent writes or edits code, check the actual changes before reporting work as done.
 - Use run_in_background for work you don't need immediately. You will be notified when it completes — do NOT poll or sleep waiting for it. Continue with other work or respond to the user instead.
 - Foreground vs background: use foreground (default) when you need the agent's results before you can proceed. Use background when you have genuinely independent work to do in parallel.
-- Use resume with an agent ID to continue a previous agent's work. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so the prompt must be self-contained.
+- Use resume with an agent ID or name to continue a previous agent's work — including agents that already finished but were not closed yet. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so the prompt must be self-contained.
 - Use steer_subagent to send mid-run messages to a running background agent.
 - Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, etc.), since it is not aware of the user's intent.
 - If an agent's description says it should be used proactively, try to use it without the user having to ask for it first.
@@ -1175,7 +1193,7 @@ Terse command-style prompts produce shallow, generic work.
 
       // Resume existing agent
       if (params.resume) {
-        const existing = manager.getRecord(params.resume);
+        const existing = manager.resolve(params.resume);
         if (!existing) {
           return textResult(`Agent not found: "${params.resume}". It may have been cleaned up.`);
         }
@@ -1270,6 +1288,7 @@ Terse command-style prompts produce shallow, generic work.
         return textResult(
           `Agent ${isQueued ? "queued" : "started"} in background.\n` +
           `Agent ID: ${id}\n` +
+          (record ? `Name: ${record.name}\n` : "") +
           `Type: ${displayName}\n` +
           `Description: ${params.description}\n` +
           (record?.outputFile ? `Output file: ${record.outputFile}\n` : "") +
@@ -1424,7 +1443,7 @@ Terse command-style prompts produce shallow, generic work.
       ),
     }),
     execute: async (_toolCallId, params, _signal, _onUpdate, _ctx) => {
-      const record = manager.getRecord(params.agent_id);
+      const record = manager.resolve(params.agent_id);
       if (!record) {
         return textResult(`Agent not found: "${params.agent_id}". It may have been cleaned up.`);
       }
@@ -1503,7 +1522,7 @@ Terse command-style prompts produce shallow, generic work.
       }),
     }),
     execute: async (_toolCallId, params, _signal, _onUpdate, _ctx) => {
-      const record = manager.getRecord(params.agent_id);
+      const record = manager.resolve(params.agent_id);
       if (!record) {
         return textResult(`Agent not found: "${params.agent_id}". It may have been cleaned up.`);
       }
@@ -1535,6 +1554,69 @@ Terse command-style prompts produce shallow, generic work.
       } catch (err) {
         return textResult(`Failed to steer agent: ${err instanceof Error ? err.message : String(err)}`);
       }
+    },
+  }));
+
+  // ---- list_subagents tool ----
+
+  pi.registerTool(defineTool({
+    name: SUBAGENT_TOOL_NAMES.LIST,
+    label: "List Agents",
+    description:
+      "List all alive (non-closed) subagents with their name, id, type, status, and stats. " +
+      "Use this to see which agents can still be resumed, steered, or closed.",
+    promptSnippet: "List alive subagents",
+    parameters: Type.Object({}),
+    execute: async () => {
+      const agents = manager.listAgents();
+      if (agents.length === 0) return textResult("No alive subagents.");
+      const lines = agents.map((a) => {
+        const displayName = getDisplayName(a.type);
+        const duration = formatDuration(a.startedAt, a.completedAt);
+        const tokens = formatLifetimeTokens(a);
+        const parts = [
+          `${a.name} (${a.id})`,
+          displayName,
+          a.status + (a.closing ? " · closing" : ""),
+          `"${a.description}"`,
+          `${a.toolUses} tools`,
+        ];
+        if (tokens) parts.push(tokens);
+        parts.push(duration);
+        return parts.join(" — ");
+      });
+      return textResult(lines.join("\n"));
+    },
+  }));
+
+  // ---- close_subagent tool ----
+
+  pi.registerTool(defineTool({
+    name: SUBAGENT_TOOL_NAMES.CLOSE,
+    label: "Close Agents",
+    description:
+      "Permanently close subagents by name or id (batch). Closing frees the session: a closed agent " +
+      "can no longer be resumed, steered, or queried. Running agents are aborted first. An agent the " +
+      "user is currently viewing enters pending-close and finalizes when they leave its view. " +
+      "Make sure you have consumed the agent's result (get_subagent_result) before closing it.",
+    promptSnippet: "Permanently close subagents",
+    parameters: Type.Object({
+      agent_ids: Type.Array(Type.String(), {
+        description: "Agent names or ids to close (batch supported).",
+        minItems: 1,
+      }),
+    }),
+    execute: async (_toolCallId, params) => {
+      const outcomes = manager.close(params.agent_ids);
+      const lines = outcomes.map((o) => {
+        const label = o.name ?? o.id;
+        switch (o.result) {
+          case "closed": return `${label}: closed`;
+          case "closing": return `${label}: closing (user is viewing; will close when they leave)`;
+          default: return `${label}: not found`;
+        }
+      });
+      return textResult(lines.join("\n"));
     },
   }));
 

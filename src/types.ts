@@ -152,6 +152,7 @@ export interface AgentInvocation {
 /** Details attached to custom notification messages for visual rendering. */
 export interface NotificationDetails {
   id: string;
+  name: string;
   description: string;
   status: string;
   toolUses: number;
