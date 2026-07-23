@@ -49,7 +49,7 @@ function makeManager(records: AgentRecord[]) {
     getRecord: (id: string) => records.find((r) => r.id === id),
     resolve: (x: string) => records.find((r) => r.id === x || r.name === x),
     abort: vi.fn(() => true),
-    resume: vi.fn(async (id: string) => records.find((r) => r.id === id)),
+    resume: vi.fn(async (id: string, _text: string, _signal: AbortSignal) => records.find((r) => r.id === id)),
     setViewingAgent: vi.fn(),
     confirmClose: vi.fn(() => true),
   } as unknown as AgentManager;
@@ -129,5 +129,25 @@ describe("SessionView", () => {
     view.dispose();
     expect(manager.confirmClose).toHaveBeenCalledWith("a");
     expect(manager.setViewingAgent).toHaveBeenCalledWith(undefined);
+  });
+
+  it("switching away from an in-flight resume turn aborts it", () => {
+    const session = mockSession([]);
+    const a = makeRecord(session, { id: "a", name: "amber-fox", status: "completed" });
+    const b = makeRecord(mockSession([]), { id: "b", name: "brave-otter", status: "completed" });
+    const { view, manager } = makeView([a, b], a);
+
+    // Start a resume turn on `a` (ended → resume path sets turnAbort).
+    view.submitText("wake a");
+    expect(manager.resume).toHaveBeenCalledWith("a", "wake a", expect.any(AbortSignal));
+
+    // Drive a switch to `b` deterministically (roster: main, a, b → index 2).
+    (view as any).navActive = true;
+    (view as any).selectedIndex = 2;
+    view.handleInput("\r"); // Enter → switchToSelected → leaveCurrent(a) should abort a's turn
+
+    // The resume signal passed to manager.resume for `a` should now be aborted.
+    const signal = (manager.resume as any).mock.calls[0][2] as AbortSignal;
+    expect(signal.aborted).toBe(true);
   });
 });

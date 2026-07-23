@@ -114,6 +114,7 @@ export class SessionView implements Component {
 
   dispose(): void {
     if (this.tickTimer) clearInterval(this.tickTimer);
+    this.abortTurn();
     this.transcript.unbind();
     this.manager.setViewingAgent(undefined);
     if (this.current.closing) this.manager.confirmClose(this.current.id);
@@ -143,6 +144,7 @@ export class SessionView implements Component {
 
   private leaveCurrent(next: (() => void) | undefined): void {
     const leaving = this.current;
+    this.abortTurn();
     this.transcript.unbind();
     if (leaving.closing) this.manager.confirmClose(leaving.id);
     if (next) next();
@@ -262,10 +264,17 @@ export class SessionView implements Component {
     this.tui.requestRender();
   }
 
-  private interrupt(): void {
+  /** Abort and clear the in-flight resume turn, if any. */
+  private abortTurn(): void {
     if (this.turnAbort) {
       this.turnAbort.abort();
       this.turnAbort = undefined;
+    }
+  }
+
+  private interrupt(): void {
+    if (this.turnAbort) {
+      this.abortTurn();
       return;
     }
     const record = this.current;

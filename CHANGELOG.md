@@ -14,7 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Ended subagents now persist until explicitly closed.** The 10-minute auto-cleanup timer that evicted completed/stopped/errored records is removed, along with FleetView's ~4-second linger before a finished agent dropped out — an ended agent stays listed, viewable, and resumable until it is closed (via `close_subagent`) or the session ends. Session switch/restart still closes everything: `clearCompleted` on session start/switch continues to preserve unread results (`resultConsumed=false`), and a full `session_shutdown` disposes all records unconditionally.
-- **Peer floor raised to `>=0.81.1`.** SessionView's native-component rendering and the embedded editor depend on pi 0.81.1 APIs. Migration: upgrade pi to ≥0.81.1.
 
 ### Removed
 - **The read-only Conversation Viewer overlay** (`src/ui/conversation-viewer.ts`, `src/ui/viewer-keys.ts`) — superseded by SessionView, which renders the same conversation through pi's native components and adds direct chat and fleet-bar switching.
