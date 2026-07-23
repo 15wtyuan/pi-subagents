@@ -293,14 +293,16 @@ describe("FleetList vs other focused components (#123)", () => {
 });
 
 describe("FleetList rendering", () => {
-  it("renders main + agent rows with markers, type, description and right-aligned stats", () => {
+  it("renders main + agent rows with markers, name, status icon, description and right-aligned stats", () => {
     const h = harness([makeRecord({ description: "Sleep then report 1" })]);
-    const lines = h.render(120);
+    const lines = h.render(200);
     // hint + blank + main + one agent
     expect(lines[0]).toContain("← for agents");
     expect(lines.find(l => l.includes("main"))).toContain("⏺"); // main selected by default
     const agentLine = lines.find(l => l.includes("Sleep then report 1"))!;
     expect(agentLine).toContain("◯");
+    expect(agentLine).toContain("●"); // running status icon
+    expect(agentLine).toContain("mock-otter"); // agent name
     expect(agentLine).toContain(getDisplayName("general-purpose"));
     expect(agentLine).toContain("↓ 13.1k tokens");
     expect(agentLine).toMatch(/\d+s · ↓/); // "<seconds>s · ↓ ..." (timing-agnostic)
@@ -420,10 +422,17 @@ describe("FleetList overlay lifecycle", () => {
     expect(h.render().some(l => l.includes("the one"))).toBe(true); // and stays listed while viewed
   });
 
-  it("lingers a finished agent in the list, then drops it after the window", () => {
+  it("keeps ended agents listed until they are closed (no linger cutoff)", () => {
     const recent = makeRecord({ id: "r", description: "recent done", status: "completed", completedAt: Date.now() });
     expect(harness([recent]).render().some(l => l.includes("recent done"))).toBe(true);
+    // An agent that ended long ago still persists — only closing removes it.
     const old = makeRecord({ id: "o", description: "old done", status: "completed", completedAt: Date.now() - 60_000 });
-    expect(harness([old]).render().some(l => l.includes("old done"))).toBe(false);
+    expect(harness([old]).render().some(l => l.includes("old done"))).toBe(true);
+  });
+
+  it("marks a closing agent with a '· closing' tag in its row", () => {
+    const closing = makeRecord({ id: "c", description: "winding down", status: "stopped", closing: true });
+    const line = harness([closing]).render(200).find(l => l.includes("winding down"))!;
+    expect(line).toContain("closing");
   });
 });

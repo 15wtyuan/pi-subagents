@@ -70,6 +70,7 @@ describe("AgentWidget", () => {
   function makeRecord(id: string, opts: { isBackground?: boolean } = {}) {
     return {
       id,
+      name: `${id}-otter`,
       type: "general-purpose",
       description: `${id} description`,
       status: "running",
