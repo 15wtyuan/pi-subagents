@@ -148,7 +148,18 @@ export class SubagentTranscript {
       case "message_end": {
         if (this.streamingComponent && event.message.role === "assistant") {
           this.streamingComponent.updateContent(event.message);
-          for (const [, component] of this.pendingTools) component.setArgsComplete();
+          if (event.message.stopReason === "aborted" || event.message.stopReason === "error") {
+            const errorMessage =
+              event.message.stopReason === "aborted"
+                ? "Operation aborted"
+                : ((event.message as { errorMessage?: string }).errorMessage ?? "Error");
+            for (const [, component] of this.pendingTools) {
+              component.updateResult({ content: [{ type: "text", text: errorMessage }], isError: true } as never);
+            }
+            this.pendingTools.clear();
+          } else {
+            for (const [, component] of this.pendingTools) component.setArgsComplete();
+          }
           this.streamingComponent = undefined;
         }
         break;

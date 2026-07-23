@@ -114,4 +114,29 @@ describe("SubagentTranscript", () => {
     });
     expect(tr.render(100, 40).join("\n")).not.toContain("late");
   });
+
+  it("renders an aborted assistant turn's pending tool as an error", () => {
+    const session = mockSession([]);
+    const tr = new SubagentTranscript(tui, "/tmp");
+    tr.bind(mockRecord(session));
+    session.emit({ type: "message_start", message: { role: "assistant", content: [] } });
+    session.emit({
+      type: "message_update",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "tc1", name: "read", arguments: { path: "/x" } }],
+      },
+      assistantMessageEvent: { type: "text_delta", delta: "" },
+    });
+    session.emit({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "aborted",
+        content: [{ type: "toolCall", id: "tc1", name: "read", arguments: { path: "/x" } }],
+      },
+    });
+    const rendered = tr.render(100, 40).join("\n");
+    expect(rendered).toContain("aborted");
+  });
 });
