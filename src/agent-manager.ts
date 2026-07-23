@@ -12,6 +12,7 @@ import { isAbsolute } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resumeAgent, runAgent, type ToolActivity } from "./agent-runner.js";
+import { generateAgentName } from "./names.js";
 import type { AgentInvocation, AgentRecord, IsolationMode, SubagentType, ThinkingLevel } from "./types.js";
 import { addUsage } from "./usage.js";
 import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js";
@@ -157,8 +158,10 @@ export class AgentManager {
 
     const id = randomUUID().slice(0, 17);
     const abortController = new AbortController();
+    const existingNames = new Set([...this.agents.values()].map((r) => r.name));
     const record: AgentRecord = {
       id,
+      name: generateAgentName(existingNames),
       type,
       description: options.description,
       status: options.isBackground ? "queued" : "running",
@@ -247,6 +250,7 @@ export class AgentManager {
     const promise = runAgent(ctx, type, prompt, {
       pi,
       agentId: id,
+      agentName: record.name,
       model: options.model,
       maxTurns: options.maxTurns,
       isolated: options.isolated,
@@ -508,6 +512,17 @@ export class AgentManager {
 
   getRecord(id: string): AgentRecord | undefined {
     return this.agents.get(id);
+  }
+
+  /** Find an agent by exact id or by name (case-insensitive). */
+  resolve(idOrName: string): AgentRecord | undefined {
+    const byId = this.agents.get(idOrName);
+    if (byId) return byId;
+    const lower = idOrName.toLowerCase();
+    for (const record of this.agents.values()) {
+      if (record.name.toLowerCase() === lower) return record;
+    }
+    return undefined;
   }
 
   listAgents(): AgentRecord[] {

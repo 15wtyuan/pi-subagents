@@ -261,6 +261,8 @@ export interface RunOptions {
   pi: ExtensionAPI;
   /** Manager-assigned id; suffixes session name to disambiguate parallel spawns (e.g. `Explore#a1b2c3d4`). */
   agentId?: string;
+  /** Memorable agent name (e.g. "brave-otter") — used in the session name when present. */
+  agentName?: string;
   model?: Model<any>;
   maxTurns?: number;
   signal?: AbortSignal;
@@ -707,9 +709,8 @@ export async function runAgent(
   const { session } = await createAgentSession(sessionOpts);
 
   const baseSessionName = agentConfig?.name ?? type;
-  session.setSessionName(
-    options.agentId ? `${baseSessionName}#${options.agentId.slice(0, 8)}` : baseSessionName,
-  );
+  const suffix = options.agentName ?? options.agentId?.slice(0, 8);
+  session.setSessionName(suffix ? `${baseSessionName}#${suffix}` : baseSessionName);
 
   // Bind extensions so that session_start fires and extensions can initialize
   // (e.g. loading credentials, setting up state). Tool gating already happened

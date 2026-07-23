@@ -80,7 +80,11 @@ export type WidgetMode = 'all' | 'background' | 'off';
 
 export interface AgentRecord {
   id: string;
+  /** Memorable random name (e.g. "brave-otter"), unique among alive agents. Accepted everywhere agent IDs are. */
+  name: string;
   type: SubagentType;
+  /** Pending-close: close was requested (e.g. while the user was viewing); finalized on view exit or turn end. */
+  closing?: boolean;
   description: string;
   status: "queued" | "running" | "completed" | "steered" | "aborted" | "stopped" | "error";
   result?: string;

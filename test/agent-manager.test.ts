@@ -915,6 +915,47 @@ describe("AgentManager — runAgent rejection leaves the record visible with err
 
 // #144 — a run that RESOLVES with a failed final turn (pi never rejects on
 // retry exhaustion) must map to status "error", not "completed".
+describe("AgentManager — naming & resolve", () => {
+  let manager: AgentManager;
+
+  afterEach(() => {
+    manager?.dispose();
+  });
+
+  it("spawn assigns a memorable name in adjective-animal format", () => {
+    manager = new AgentManager();
+    resolvedRun();
+    const id = manager.spawn(mockPi, mockCtx, "general-purpose", "test", {
+      description: "test",
+      isBackground: true,
+    });
+    const record = manager.getRecord(id)!;
+    expect(record.name).toMatch(/^[a-z]+-[a-z]+(-\d+)?$/);
+  });
+
+  it("two spawns get distinct names", () => {
+    manager = new AgentManager();
+    resolvedRun();
+    const a = manager.spawn(mockPi, mockCtx, "general-purpose", "a", { description: "a", isBackground: true });
+    const b = manager.spawn(mockPi, mockCtx, "general-purpose", "b", { description: "b", isBackground: true });
+    expect(manager.getRecord(a)!.name).not.toBe(manager.getRecord(b)!.name);
+  });
+
+  it("resolve finds by id, by name, and case-insensitively by name", () => {
+    manager = new AgentManager();
+    resolvedRun();
+    const id = manager.spawn(mockPi, mockCtx, "general-purpose", "test", {
+      description: "test",
+      isBackground: true,
+    });
+    const record = manager.getRecord(id)!;
+    expect(manager.resolve(id)?.id).toBe(id);
+    expect(manager.resolve(record.name)?.id).toBe(id);
+    expect(manager.resolve(record.name.toUpperCase())?.id).toBe(id);
+    expect(manager.resolve("nope")).toBeUndefined();
+  });
+});
+
 describe("AgentManager — resolved runs with a failed final turn map to error (#144)", () => {
   let manager: AgentManager;
   afterEach(() => manager?.dispose());
