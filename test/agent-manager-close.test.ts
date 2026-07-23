@@ -170,4 +170,46 @@ describe("AgentManager — close lifecycle", () => {
     expect(resumed!.status).toBe("stopped");
     expect(resumed!.result).toBe("partial");
   });
+
+  it("viewed-running agent parks the record until confirmClose after run settles", async () => {
+    makeManager();
+    let settle!: (v: any) => void;
+    vi.mocked(runAgent).mockReturnValue(
+      new Promise((r) => {
+        settle = r;
+      }) as any,
+    );
+    const id = manager.spawn(mockPi, mockCtx, "general-purpose", "t", { description: "t", isBackground: true });
+
+    manager.setViewingAgent(id);
+    const [outcome] = manager.close([id]);
+    expect(outcome.result).toBe("closing");
+    expect(manager.getRecord(id)).toBeDefined();
+    expect(manager.getRecord(id)!.closing).toBe(true);
+
+    // settle the run — settleClose sees viewingAgentId matches, parks the record
+    settle({ responseText: "", session: mockSession(), aborted: false, steered: false });
+    await manager.getRecord(id)?.promise?.catch(() => {});
+
+    expect(manager.getRecord(id)).toBeDefined();
+    expect(manager.getRecord(id)!.closing).toBe(true);
+
+    manager.setViewingAgent(undefined);
+    expect(manager.confirmClose(id)).toBe(true);
+    expect(manager.getRecord(id)).toBeUndefined();
+    expect(closed[0].wasPending).toBe(true);
+  });
+
+  it("close a running agent with a live session calls session.abort()", () => {
+    makeManager();
+    neverRun();
+    const id = manager.spawn(mockPi, mockCtx, "general-purpose", "t", { description: "t", isBackground: true });
+
+    const record = manager.getRecord(id)!;
+    record.session = mockSession();
+
+    const [outcome] = manager.close([id]);
+    expect(outcome.result).toBe("closed");
+    expect((record.session as any).abort).toHaveBeenCalled();
+  });
 });
