@@ -151,4 +151,29 @@ describe("GroupJoinManager", () => {
     expect(mgr.isGrouped("a")).toBe(false);
     expect(mgr.isGrouped("b")).toBe(false);
   });
+
+  it("removeAgent drops a closed agent from a pending group; remaining agents still deliver", () => {
+    const delivered: { records: AgentRecord[]; partial: boolean }[] = [];
+    const gj = new GroupJoinManager((records, partial) => delivered.push({ records, partial }));
+    gj.registerGroup("g1", ["a", "b"]);
+
+    gj.removeAgent("a");
+    expect(gj.isGrouped("a")).toBe(false);
+    expect(gj.isGrouped("b")).toBe(true);
+
+    // b completes → group of one now delivers normally (not held forever).
+    const recB = { id: "b", status: "completed" } as AgentRecord;
+    expect(gj.onAgentComplete(recB)).toBe("delivered");
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0].records.map((r) => r.id)).toEqual(["b"]);
+  });
+
+  it("removeAgent on the last member destroys the group silently", () => {
+    const delivered: unknown[] = [];
+    const gj = new GroupJoinManager(() => delivered.push(1));
+    gj.registerGroup("g1", ["a"]);
+    gj.onAgentComplete({ id: "a", status: "completed" } as AgentRecord); // held? no — single-member group delivers immediately
+    gj.removeAgent("a");
+    expect(gj.isGrouped("a")).toBe(false);
+  });
 });

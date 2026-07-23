@@ -126,6 +126,34 @@ export class GroupJoinManager {
     this.groups.delete(groupId);
   }
 
+  /**
+   * Remove an agent from any pending group (e.g. it was closed mid-batch).
+   * If the remaining members are all complete, delivers them immediately
+   * rather than holding forever; an emptied group is destroyed.
+   */
+  removeAgent(agentId: string): void {
+    const groupId = this.agentToGroup.get(agentId);
+    if (!groupId) return;
+    this.agentToGroup.delete(agentId);
+    const group = this.groups.get(groupId);
+    if (!group || group.delivered) return;
+
+    group.agentIds.delete(agentId);
+    group.completedRecords.delete(agentId);
+
+    if (group.agentIds.size === 0) {
+      if (group.timeoutHandle) {
+        clearTimeout(group.timeoutHandle);
+        group.timeoutHandle = undefined;
+      }
+      this.groups.delete(groupId);
+      return;
+    }
+    if (group.completedRecords.size >= group.agentIds.size) {
+      this.deliver(group, false);
+    }
+  }
+
   /** Check if an agent is in a group. */
   isGrouped(agentId: string): boolean {
     return this.agentToGroup.has(agentId);
