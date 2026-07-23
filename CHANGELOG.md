@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **SessionView — a full-screen session view for subagents, built on pi's native chat components.** Opening a subagent (FleetView's `Enter`, or `/agents → Running agents`) now enters a full-screen overlay that renders the agent's live transcript through pi's own message components and puts a real `CustomEditor` prompt at the bottom, so you can chat with a subagent directly — your message is delivered as a user turn the same way `steer_subagent` is, and its reply streams into the transcript you're watching. An embedded fleet bar switches between `main` and every open subagent without leaving the view; `Esc` interrupts the running turn. This replaces the older read-only conversation-viewer overlay with an interactive, native-rendered session.
+- **`list_subagents` and `close_subagent` tools.** `list_subagents` reports every alive (non-closed) subagent with its name, id, type, status, and stats, so the orchestrator can see which agents can still be resumed, steered, or closed. `close_subagent` permanently closes agents by name or id (batch): closing frees the session — a closed agent can no longer be resumed, steered, or queried — running agents are aborted first, and an agent the user is currently viewing in SessionView enters *pending-close* and finalizes when they leave its view. Consume an agent's result with `get_subagent_result` before closing it; the result is gone afterward.
+- **Memorable random subagent names.** Every subagent is assigned a short, memorable name (e.g. `brave-otter`) at spawn, surfaced in the spawn envelope, notifications, results, and `list_subagents`. The name is accepted anywhere an agent id is (`get_subagent_result`, `steer_subagent`, `close_subagent`, `resume`), resolved case-insensitively, so the orchestrator can refer to agents by name instead of opaque ids.
+
+### Changed
+- **Ended subagents now persist until explicitly closed.** The 10-minute auto-cleanup timer that evicted completed/stopped/errored records is removed, along with FleetView's ~4-second linger before a finished agent dropped out — an ended agent stays listed, viewable, and resumable until it is closed (via `close_subagent`) or the session ends. Session switch/restart still closes everything: `clearCompleted` on session start/switch continues to preserve unread results (`resultConsumed=false`), and a full `session_shutdown` disposes all records unconditionally.
+- **Peer floor raised to `>=0.81.1`.** SessionView's native-component rendering and the embedded editor depend on pi 0.81.1 APIs. Migration: upgrade pi to ≥0.81.1.
+
+### Removed
+- **The read-only Conversation Viewer overlay** (`src/ui/conversation-viewer.ts`, `src/ui/viewer-keys.ts`) — superseded by SessionView, which renders the same conversation through pi's native components and adds direct chat and fleet-bar switching.
+
 ## [0.14.2] - 2026-07-17
 
 ### Added

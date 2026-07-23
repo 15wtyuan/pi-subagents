@@ -13,8 +13,9 @@ https://github.com/user-attachments/assets/8685261b-9338-4fea-8dfe-1c590d5df543
 - **Claude Code look & feel** — same tool names, calling conventions, and UI patterns (`Agent`, `get_subagent_result`, `steer_subagent`) — feels native
 - **Parallel background agents** — spawn multiple agents that run concurrently with automatic queuing (configurable concurrency limit, default 4) and smart group join (consolidated notifications)
 - **Live widget UI** — persistent above-editor widget with animated spinners, live tool activity, token counts, and colored status icons. Configurable via `/agents → Settings → Widget`: `all` (every agent), `background` (default — hides foreground runs, which already render inline as the `Agent` tool result), or `off`
-- **FleetView** — Claude Code-style navigable list of `main` + every running subagent rendered below the editor (earliest-launched first). Press `↓` (or `←`) at an empty prompt to jump in, `↑`/`↓` to move the selection, `Enter` to open the selected agent's live, auto-updating conversation, `Esc` to return. Finished agents linger briefly before dropping out, and a viewer stays open through completion so you can read the final output. Toggle via `/agents → Settings → Fleet view`
-- **Conversation viewer** — select any agent in `/agents` to open a live-scrolling overlay of its full conversation (auto-follows new content, scroll up to pause). Steer a running agent inline by pressing `Enter` to open a composer, typing, then `Enter` to send (`Esc` or an empty submit returns) — the message appears as a user message and redirects the agent after its current tool. Stop a still-running agent by pressing `x` (then `x` again to confirm) — both work for background agents too
+- **FleetView** — Claude Code-style navigable list of `main` + every subagent rendered below the editor (earliest-launched first). Press `↓` (or `←`) at an empty prompt to jump in, `↑`/`↓` to move the selection, `Enter` to open the selected agent's full-screen SessionView, `Esc` to return. Ended agents stay listed until closed. Toggle via `/agents → Settings → Fleet view`
+- **SessionView** — a full-screen session view for any subagent, built on pi's native chat components: the agent's live transcript renders with pi's own message components and a real editor sits at the bottom, so you can chat with the subagent directly (your message is delivered as a user turn, same path as `steer_subagent`). An embedded fleet bar switches between `main` and every open subagent without leaving the view; `Esc` interrupts the running turn. Open it from FleetView's `Enter` or `/agents → Running agents`
+- **Memorable agent names** — every subagent gets a short random name (e.g. `brave-otter`) at spawn, usable in place of its id anywhere an agent id is accepted (`get_subagent_result`, `steer_subagent`, `close_subagent`, `resume`), resolved case-insensitively
 - **Custom agent types** — define agents in `.pi/agents/<name>.md` or `.agents/agents/<name>.md` (project) or globally, with YAML frontmatter: custom system prompts, model selection, thinking levels, tool restrictions
 - **Mid-run steering** — inject messages into running agents to redirect their work without restarting
 - **Session resume** — pick up where an agent left off, preserving full conversation context
@@ -110,7 +111,7 @@ The token field is annotated with two optional signals inside parens:
 - **`NN%`** — context-window utilization (color-coded: <70% dim, 70–85% warning, ≥85% error). Omitted when the model has no declared `contextWindow`, or briefly right after compaction.
 - **`⇊N`** — number of times the session has compacted, when > 0. Stays dim; the percent's color carries urgency.
 
-### FleetView
+### FleetView and SessionView
 
 While subagents are running, a Claude Code-style navigable list renders **below** the editor:
 
@@ -123,7 +124,11 @@ While subagents are running, a Claude Code-style navigable list renders **below*
                                                                                    ↓ 3 more
 ```
 
-The list is ordered earliest-launched first, and only shows agents you can actually open (pending/queued agents with no session yet appear once they start). At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list — the selected row is marked `⏺`, the rest `◯`. `↑`/`↓` move the selection, `Enter` opens the selected agent's live conversation overlay (it auto-updates as the agent works), and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the normal view. Inside the overlay, press `Enter` to steer the running agent — type a message and `Enter` to send it (`Esc` or an empty submit returns), and it redirects the agent the same way the `steer_subagent` tool does. A viewer stays open when its agent finishes so you can read the final output, and finished agents linger in the list for a few seconds before dropping out. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty. Disable it entirely via `/agents → Settings → Fleet view`.
+The list is ordered earliest-launched first, and shows every subagent — running, queued, or ended — until it is closed. At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list; the selected row is marked `⏺`, the rest `◯`. `↑`/`↓` move the selection, `Enter` opens the selected agent's **SessionView**, and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the normal view. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty. Disable it entirely via `/agents → Settings → Fleet view`.
+
+**SessionView** is a full-screen overlay built on pi's native chat components. The selected agent's live transcript renders with pi's own message components, and a real editor sits at the bottom — so you can **chat with the subagent directly**: type a message and send it, and it is delivered as a user turn (same mechanism as the `steer_subagent` tool), with the reply streaming into the transcript you're watching. An embedded fleet bar at the bottom switches between `main` and every open subagent without leaving the view. `Esc` interrupts the running turn.
+
+Ended subagents (completed, stopped, errored, aborted) **persist** — they stay listed in FleetView, openable in SessionView, and resumable — until you close them with the `close_subagent` tool or the session ends. A session switch or restart closes everything.
 
 Individual agent results render Claude Code-style in the conversation:
 
@@ -283,7 +288,7 @@ Launch a sub-agent.
 | `thinking` | string | no | Thinking level: off, minimal, low, medium, high, xhigh, max (availability depends on pi version and model) |
 | `max_turns` | number | no | Max agentic turns. Omit for unlimited (default) |
 | `run_in_background` | boolean | no | Run without blocking |
-| `resume` | string | no | Agent ID to resume a previous session |
+| `resume` | string | no | Agent id or name to resume a previous session |
 | `isolated` | boolean | no | No extension/MCP tools |
 | `isolation` | `"worktree"` | no | Run in an isolated git worktree |
 | `inherit_context` | boolean | no | Fork parent conversation into agent |
@@ -294,7 +299,7 @@ Check status and retrieve results from a background agent.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `agent_id` | string | yes | Agent ID to check |
+| `agent_id` | string | yes | Agent id or name to check |
 | `wait` | boolean | no | Wait for completion |
 | `verbose` | boolean | no | Include full conversation log |
 
@@ -304,8 +309,22 @@ Send a steering message to a running agent. The message interrupts after the cur
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `agent_id` | string | yes | Agent ID to steer |
+| `agent_id` | string | yes | Agent id or name to steer |
 | `message` | string | yes | Message to inject into agent conversation |
+
+### `list_subagents`
+
+List all alive (non-closed) subagents — name, id, type, status, and stats — so the orchestrator can see which agents can still be resumed, steered, or closed. Takes no parameters.
+
+### `close_subagent`
+
+Permanently close subagents by name or id (batch). Closing frees the session: a closed agent can no longer be resumed, steered, or queried. Running agents are aborted first; an agent the user is currently viewing in SessionView enters *pending-close* and finalizes when they leave its view. Consume an agent's result with `get_subagent_result` before closing it — the result is gone afterward.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `agent_ids` | string[] | yes | Agent names or ids to close (batch supported) |
+
+Ended subagents persist until closed (or until the session ends), so `close_subagent` is how the orchestrator reclaims a finished agent's session instead of leaving it around. An `agent_id`/`agent_ids` value is resolved as an exact id first, then as a case-insensitive name — the memorable name every subagent is given (e.g. `brave-otter`) works everywhere an id does.
 
 ## Commands
 
@@ -322,7 +341,7 @@ Create new agent                            ← manual wizard or AI-generated
 Settings                                    ← max concurrency, max turns, grace turns, join mode
 ```
 
-- **Running agents** — select one to open its live conversation viewer. While it's still running, press `Enter` to open the steering composer, then `Enter` again to send a message that redirects the agent (same mechanism as the `steer_subagent` tool; `Esc` or an empty submit returns), or press `x` (then `x` again to confirm) to stop/abort it — including **background** agents, which a global Esc can't unambiguously target (Esc still stops a blocking foreground `Agent` call). A stopped agent reports its partial output flagged as incomplete, not as a completion.
+- **Running agents** — select one to open its full-screen SessionView, where you chat with the agent directly (your message is delivered as a user turn, the same mechanism as the `steer_subagent` tool) and switch between agents via the embedded fleet bar; `Esc` interrupts the running turn. This works for **background** agents too, which a global Esc can't unambiguously target (Esc still stops a blocking foreground `Agent` call). Close an agent's session with the `close_subagent` tool; a stopped agent reports its partial output flagged as incomplete, not as a completion.
 - **Agent types** — unified list with source indicators: `•` (project), `◦` (global), `✕` (disabled). Each row shows the agent's model, and the highlighted agent's full description appears below the list. The model column flags `(unavailable, fallback: inherit)` when a configured model can't be resolved (it would silently inherit the parent model), and shows `(→ provider/id)` when it resolves to a different provider or version than configured. Select an agent to manage it:
   - **Default agents** (no override): Eject (export as `.md`), Disable
   - **Default agents** (ejected/overridden): Edit, Disable, Reset to default, Delete
@@ -619,6 +638,7 @@ src/
   group-join.ts       # Group join manager: batched completion notifications with timeout
   custom-agents.ts    # Load user-defined agents from .pi/agents/, .agents/agents/, and global agents
   memory.ts           # Persistent agent memory (resolve, read, build prompt blocks)
+  names.ts            # Random memorable agent names (e.g. brave-otter)
   skill-loader.ts     # Preload skills (Pi-standard + Agent Skills spec layouts)
   output-file.ts      # Streaming output file transcripts for agent sessions
   worktree.ts         # Git worktree isolation (create, cleanup, prune)
@@ -626,8 +646,10 @@ src/
   context.ts          # Parent conversation context for inherit_context
   env.ts              # Environment detection (git, platform)
   ui/
-    agent-widget.ts       # Persistent widget: spinners, activity, status icons, theming
-    conversation-viewer.ts # Live conversation overlay for viewing agent sessions
+    agent-widget.ts     # Persistent widget: spinners, activity, status icons, theming
+    fleet-roster.ts     # Shared roster model + fleet bar rendering (FleetView + SessionView)
+    transcript.ts       # Live subagent transcript built on pi's native chat components
+    session-view.ts     # Full-screen SessionView: editor + transcript + embedded fleet bar
 ```
 
 ## License
