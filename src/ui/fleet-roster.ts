@@ -76,18 +76,19 @@ export interface FleetBarOptions {
   width: number;
   theme: Theme;
   activityById: Map<string, AgentActivity>;
+  /** Override the auto-generated hint line (shown by SessionView). */
+  hint?: string;
 }
 
 /** Render the shared fleet bar rows (hint + main + windowed agent rows). */
 export function renderFleetBar(opts: FleetBarOptions): string[] {
   const { roster, active, width, theme, activityById } = opts;
   const agents = roster.slice(1).filter((e): e is Extract<FleetEntry, { kind: "agent" }> => e.kind === "agent");
-  if (agents.length === 0) return [];
   const sel = Math.min(opts.selectedIndex, agents.length);
 
-  const hint = active
-    ? "↑↓ select · enter view · esc back"
-    : "esc to interrupt · ← for agents · ↓ to manage";
+  const hint = opts.hint ?? (active
+    ? "↑↓ select · enter switch · esc back"
+    : "esc interrupt · ←/↓ agents");
   const lines: string[] = [];
   lines.push(truncateToWidth("  " + theme.fg("dim", hint), width));
   lines.push("");
