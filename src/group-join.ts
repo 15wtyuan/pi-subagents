@@ -97,8 +97,12 @@ export class GroupJoinManager {
       this.agentToGroup.delete(id);
     }
 
-    // Deliver what we have
-    this.deliverCb([...group.completedRecords.values()], true);
+    // If nothing completed yet, skip the (empty) partial delivery — just
+    // re-arm as a straggler group for the remaining agents. Reached via
+    // removeAgent emptying completedRecords while the timeout was armed.
+    if (group.completedRecords.size > 0) {
+      this.deliverCb([...group.completedRecords.values()], true);
+    }
 
     // Set up straggler group for remaining agents
     group.completedRecords.clear();

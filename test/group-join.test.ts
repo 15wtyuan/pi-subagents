@@ -176,4 +176,27 @@ describe("GroupJoinManager", () => {
     gj.removeAgent("a");
     expect(gj.isGrouped("a")).toBe(false);
   });
+
+  it("removeAgent mid-batch excludes the closed agent from the eventual delivery", () => {
+    const delivered: { records: AgentRecord[]; partial: boolean }[] = [];
+    const gj = new GroupJoinManager((records, partial) => delivered.push({ records, partial }));
+    gj.registerGroup("g1", ["a", "b"]);
+    gj.onAgentComplete(makeRecord("a")); // held, arms timeout
+    gj.removeAgent("a"); // closed mid-batch
+    expect(gj.onAgentComplete(makeRecord("b"))).toBe("delivered");
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0].records.map((r) => r.id)).toEqual(["b"]); // a excluded
+    expect(delivered[0].partial).toBe(false);
+  });
+
+  it("onTimeout skips empty partial delivery after removeAgent empties completedRecords", () => {
+    const delivered: { records: AgentRecord[]; partial: boolean }[] = [];
+    const gj = new GroupJoinManager((records, partial) => delivered.push({ records, partial }), 10);
+    gj.registerGroup("g1", ["a", "b"]);
+    gj.onAgentComplete(makeRecord("a")); // held, arms 10ms timeout
+    gj.removeAgent("a"); // empty completedRecords, timeout still armed, b still running
+    vi.advanceTimersByTime(10); // timeout fires
+    expect(delivered).toHaveLength(0); // NO empty partial notification sent
+    expect(gj.isGrouped("b")).toBe(true); // b still tracked as straggler
+  });
 });
