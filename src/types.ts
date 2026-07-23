@@ -103,6 +103,10 @@ export interface AgentRecord {
   pendingSteers?: string[];
   /** Worktree info if the agent is running in an isolated worktree. */
   worktree?: { path: string; branch: string; baseSha: string; workPath: string };
+  /** Base repo cwd the worktree was created from — needed for worktree cleanup on the close path. */
+  worktreeBaseCwd?: string;
+  /** True while this record is counted in runningBackground (set at background start, cleared at completion/close). */
+  countedInBackground?: boolean;
   /** Worktree cleanup result after agent completion. */
   worktreeResult?: { hasChanges: boolean; branch?: string };
   /** The tool_use_id from the original Agent tool call. */

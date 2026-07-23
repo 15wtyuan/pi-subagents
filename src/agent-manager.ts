@@ -20,7 +20,15 @@ import { cleanupWorktree, createWorktree, pruneWorktrees, } from "./worktree.js"
 export type OnAgentComplete = (record: AgentRecord) => void;
 export type OnAgentStart = (record: AgentRecord) => void;
 export type OnAgentCompact = (record: AgentRecord, info: CompactionInfo) => void;
+export type OnAgentClose = (record: AgentRecord, wasPending: boolean) => void;
 export type CompactionInfo = { reason: "manual" | "threshold" | "overflow"; tokensBefore: number };
+
+export type CloseOutcome = {
+  /** Canonical agent id (echoes input when not found). */
+  id: string;
+  name?: string;
+  result: "closed" | "closing" | "not_found";
+};
 
 /** Default max concurrent background agents. */
 const DEFAULT_MAX_CONCURRENT = 4;
@@ -100,11 +108,13 @@ interface SpawnOptions {
 
 export class AgentManager {
   private agents = new Map<string, AgentRecord>();
-  private cleanupInterval: ReturnType<typeof setInterval>;
   private onComplete?: OnAgentComplete;
   private onStart?: OnAgentStart;
   private onCompact?: OnAgentCompact;
+  private onClose?: OnAgentClose;
   private maxConcurrent: number;
+  /** Agent the user is currently viewing in SessionView (close becomes pending-close). */
+  private viewingAgentId: string | undefined;
   /** Base repos worktrees were created from — so dispose() can prune them all,
    *  not just the parent repo (caller-supplied cwd can target other repos). */
   private worktreeRepos = new Set<string>();
@@ -119,14 +129,13 @@ export class AgentManager {
     maxConcurrent = DEFAULT_MAX_CONCURRENT,
     onStart?: OnAgentStart,
     onCompact?: OnAgentCompact,
+    onClose?: OnAgentClose,
   ) {
     this.onComplete = onComplete;
     this.onStart = onStart;
     this.onCompact = onCompact;
+    this.onClose = onClose;
     this.maxConcurrent = maxConcurrent;
-    // Cleanup completed agents after 10 minutes (but keep sessions for resume)
-    this.cleanupInterval = setInterval(() => this.cleanup(), 60_000);
-    this.cleanupInterval.unref();
   }
 
   /** Update the max concurrent background agents limit. */
@@ -223,6 +232,7 @@ export class AgentManager {
         );
       }
       record.worktree = wt;
+      record.worktreeBaseCwd = baseCwd;
       // workPath preserves subdirectory scoping for caller-supplied cwds: a
       // cwd deep in a monorepo maps to the same subdir inside the copy, not
       // the copied repo's root. Plain worktree spawns keep the historical
@@ -235,7 +245,10 @@ export class AgentManager {
 
     record.status = "running";
     record.startedAt = Date.now();
-    if (options.isBackground) this.runningBackground++;
+    if (options.isBackground) {
+      record.countedInBackground = true;
+      this.runningBackground++;
+    }
     this.onStart?.(record);
 
     // Wire parent abort signal to stop the subagent when the parent is interrupted
@@ -292,6 +305,11 @@ export class AgentManager {
       },
     })
       .then(({ responseText, session, aborted, steered, failure }) => {
+        detach();
+        if (record.closing) {
+          this.settleClose(record, session);
+          return responseText;
+        }
         // Don't overwrite status if externally stopped via abort()
         if (record.status !== "stopped") {
           // Precedence: a hard abort keeps "aborted"; then a failed final turn
@@ -309,8 +327,6 @@ export class AgentManager {
         record.result = responseText;
         record.session = session;
         record.completedAt ??= Date.now();
-
-        detach();
 
         // Final flush of streaming output file
         if (record.outputCleanup) {
@@ -337,21 +353,27 @@ export class AgentManager {
           record.resultConsumed = true;
           try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
         } else {
-          this.runningBackground--;
+          if (record.countedInBackground) {
+            record.countedInBackground = false;
+            this.runningBackground--;
+          }
           try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
           this.drainQueue();
         }
         return responseText;
       })
       .catch((err) => {
+        detach();
+        if (record.closing) {
+          this.settleClose(record, undefined, err);
+          return "";
+        }
         // Don't overwrite status if externally stopped via abort()
         if (record.status !== "stopped") {
           record.status = "error";
         }
         record.error = err instanceof Error ? err.message : String(err);
         record.completedAt ??= Date.now();
-
-        detach();
 
         // Final flush of streaming output file on error
         if (record.outputCleanup) {
@@ -373,7 +395,10 @@ export class AgentManager {
           record.resultConsumed = true;
           this.onComplete?.(record);
         } else {
-          this.runningBackground--;
+          if (record.countedInBackground) {
+            record.countedInBackground = false;
+            this.runningBackground--;
+          }
           this.onComplete?.(record);
           this.drainQueue();
         }
@@ -476,10 +501,15 @@ export class AgentManager {
       });
       // Same contract as the spawn path (#144): a failed final turn is an
       // error, not a completion — but the resumed text stays available.
-      record.status = failure ? "error" : "completed";
-      if (failure) record.error = failure;
       record.result = text;
       record.completedAt = Date.now();
+      if (record.closing) {
+        record.status = "stopped";
+        if (this.viewingAgentId !== record.id) this.finalizeClose(record, false);
+        return record;
+      }
+      record.status = signal?.aborted ? "stopped" : failure ? "error" : "completed";
+      if (failure && !signal?.aborted) record.error = failure;
     } catch (err) {
       record.status = "error";
       record.error = err instanceof Error ? err.message : String(err);
@@ -557,20 +587,96 @@ export class AgentManager {
     this.agents.delete(id);
   }
 
-  private cleanup() {
-    const cutoff = Date.now() - 10 * 60_000;
-    for (const [id, record] of this.agents) {
-      if (record.status === "running" || record.status === "queued") continue;
-      if ((record.completedAt ?? 0) >= cutoff) continue;
-      this.removeRecord(id, record);
+  private settleClose(record: AgentRecord, session?: AgentSession, err?: unknown): void {
+    record.status = "stopped";
+    record.completedAt ??= Date.now();
+    if (err) record.error = err instanceof Error ? err.message : String(err);
+    if (session) record.session = session;
+    if (record.outputCleanup) {
+      try { record.outputCleanup(); } catch { /* ignore */ }
+      record.outputCleanup = undefined;
     }
+    if (record.worktree && record.worktreeBaseCwd) {
+      try {
+        record.worktreeResult = cleanupWorktree(record.worktreeBaseCwd, record.worktree, record.description);
+      } catch { /* ignore cleanup errors */ }
+    }
+    if (this.viewingAgentId === record.id) return; // pending-close — confirmClose finalizes
+    this.finalizeClose(record, false);
+  }
+
+  /** Final disposal: release session, drop from the map, emit onClose, rebalance the queue. */
+  private finalizeClose(record: AgentRecord, wasPending: boolean): void {
+    if (record.countedInBackground) {
+      record.countedInBackground = false;
+      this.runningBackground--;
+    }
+    try { record.session?.dispose?.(); } catch { /* ignore */ }
+    record.session = undefined;
+    this.agents.delete(record.id);
+    this.drainQueue();
+    this.onClose?.(record, wasPending);
+  }
+
+  /** Mark the agent the user is currently viewing (SessionView). Close on a viewed agent becomes pending-close. */
+  setViewingAgent(id: string | undefined): void {
+    this.viewingAgentId = id;
+  }
+
+  /**
+   * Close agents permanently (LLM-initiated). Running agents are aborted first;
+   * agents the user is viewing become pending-close and finalize on confirmClose.
+   */
+  close(ids: string[]): CloseOutcome[] {
+    return ids.map((id) => this.closeOne(id));
+  }
+
+  private closeOne(idOrName: string): CloseOutcome {
+    const record = this.resolve(idOrName);
+    if (!record) return { id: idOrName, result: "not_found" };
+    const base = { id: record.id, name: record.name };
+    if (record.closing) return { ...base, result: "closing" }; // already pending
+
+    record.closing = true;
+    const viewing = this.viewingAgentId === record.id;
+
+    if (record.status === "queued") {
+      this.queue = this.queue.filter((q) => q.id !== record.id);
+      if (viewing) return { ...base, result: "closing" };
+      record.status = "stopped";
+      record.completedAt = Date.now();
+      this.finalizeClose(record, false);
+      return { ...base, result: "closed" };
+    }
+
+    if (record.status === "running") {
+      // Dual-channel abort: the spawn controller covers the original run;
+      // session.abort() covers a resume turn (which the controller no longer governs).
+      // Finalization happens in the in-flight completion path (settleClose).
+      record.abortController?.abort();
+      try { record.session?.abort(); } catch { /* ignore */ }
+      return { ...base, result: viewing ? "closing" : "closed" };
+    }
+
+    // Ended states (completed/steered/aborted/stopped/error).
+    if (viewing) return { ...base, result: "closing" };
+    this.finalizeClose(record, false);
+    return { ...base, result: "closed" };
+  }
+
+  /** Finalize a pending-close when the user leaves the agent's view. */
+  confirmClose(id: string): boolean {
+    const record = this.agents.get(id);
+    if (!record?.closing) return false;
+    this.finalizeClose(record, true);
+    return true;
   }
 
   /**
    * Remove all completed/stopped/errored records immediately.
    * Called on session start/switch so tasks from a prior session don't persist.
    * Pass skipUnconsumed=true to preserve records the LLM hasn't read yet
-   * (resultConsumed=false) — they will be evicted by the 10-minute cleanup timer instead.
+   * (resultConsumed=false).
    */
   clearCompleted(skipUnconsumed = false): void {
     for (const [id, record] of this.agents) {
@@ -628,7 +734,6 @@ export class AgentManager {
   }
 
   dispose() {
-    clearInterval(this.cleanupInterval);
     // Clear queue
     this.queue = [];
     for (const record of this.agents.values()) {
