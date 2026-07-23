@@ -1,4 +1,5 @@
 import { initTheme } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { AgentManager } from "../src/agent-manager.js";
 import type { AgentRecord } from "../src/types.js";
@@ -112,5 +113,21 @@ describe("SessionView", () => {
     view.handleInput(ENTER);
     expect(manager.confirmClose).toHaveBeenCalledWith("a");
     expect(manager.setViewingAgent).toHaveBeenCalledWith("b");
+  });
+
+  it("render produces exactly terminal.rows lines, each truncated to width", () => {
+    const session = mockSession([{ role: "user", content: "hello" }]);
+    const { view } = makeView([makeRecord(session, { status: "completed" })]);
+    const lines = view.render(60);
+    expect(lines.length).toBe(40);
+    for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(60);
+  });
+
+  it("dispose finalizes a pending-close agent the user is still viewing", () => {
+    const a = makeRecord(mockSession([]), { id: "a", name: "amber-fox", closing: true, status: "stopped" });
+    const { view, manager } = makeView([a], a);
+    view.dispose();
+    expect(manager.confirmClose).toHaveBeenCalledWith("a");
+    expect(manager.setViewingAgent).toHaveBeenCalledWith(undefined);
   });
 });

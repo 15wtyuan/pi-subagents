@@ -94,7 +94,7 @@ export class SessionView implements Component {
     private done: (result: undefined) => void,
   ) {
     this.current = initial;
-    this.transcript = new SubagentTranscript(tui, this.cwdOf(initial));
+    this.transcript = new SubagentTranscript(tui, this.cwdOf());
 
     const editorTheme: EditorTheme = {
       borderColor: (text: string) => theme.fg("borderMuted", text),
@@ -126,7 +126,7 @@ export class SessionView implements Component {
    * fall back to the process cwd — subagents share the main session's cwd in
    * the overwhelming majority of cases.
    */
-  private cwdOf(_record: AgentRecord): string {
+  private cwdOf(): string {
     return process.cwd();
   }
 
@@ -254,6 +254,9 @@ export class SessionView implements Component {
       void this.manager.resume(record.id, trimmed, controller.signal).then(() => {
         if (this.turnAbort === controller) this.turnAbort = undefined;
         this.tui.requestRender();
+      }).catch(() => {
+        if (this.turnAbort === controller) this.turnAbort = undefined;
+        this.tui.requestRender();
       });
     }
     this.tui.requestRender();
@@ -317,7 +320,7 @@ export class SessionView implements Component {
     parts.push(`${record.toolUses} tools`);
     const tokens = getLifetimeTotal(activity?.lifetimeUsage ?? record.lifetimeUsage);
     if (tokens > 0) parts.push(formatTokens(tokens));
-    const percent = getSessionContextPercent(activity?.session);
+    const percent = getSessionContextPercent(activity?.session ?? this.current.session);
     if (percent !== null) parts.push(`ctx ${Math.round(percent)}%`);
     parts.push(formatDuration(record.startedAt, record.completedAt));
     const queued = this.transcript.pendingFollowUp + this.transcript.pendingSteering;
