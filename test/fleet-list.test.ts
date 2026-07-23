@@ -23,6 +23,7 @@ const FAKE_SESSION = { subscribe: () => () => {}, messages: [] };
 function makeRecord(over: Partial<AgentRecord> = {}): AgentRecord {
   return {
     id: "a1",
+    name: "mock-otter",
     type: "general-purpose",
     description: "Sleep then report 1",
     status: "running",

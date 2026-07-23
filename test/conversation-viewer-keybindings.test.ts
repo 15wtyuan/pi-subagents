@@ -36,6 +36,7 @@ function createViewer(keybindings?: ViewerKeybindings) {
   } as any;
   const record = {
     id: "test-1",
+    name: "mock-otter",
     type: "general-purpose",
     description: "test agent",
     status: "completed",

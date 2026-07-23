@@ -46,6 +46,7 @@ function mockSession(messages: any[] = []) {
 function mockRecord(overrides: Partial<AgentRecord> = {}): AgentRecord {
   return {
     id: "test-1",
+    name: "mock-otter",
     type: "general-purpose",
     description: "test agent",
     status: "running",

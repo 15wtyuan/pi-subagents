@@ -13,6 +13,7 @@ import type { AgentRecord } from "../src/types.js";
 function makeRecord(id: string, overrides: Partial<AgentRecord> = {}): AgentRecord {
   return {
     id,
+    name: "mock-otter",
     type: "general-purpose",
     description: "test",
     status: "completed",

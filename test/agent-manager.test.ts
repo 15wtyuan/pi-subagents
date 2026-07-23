@@ -913,8 +913,6 @@ describe("AgentManager — runAgent rejection leaves the record visible with err
   });
 });
 
-// #144 — a run that RESOLVES with a failed final turn (pi never rejects on
-// retry exhaustion) must map to status "error", not "completed".
 describe("AgentManager — naming & resolve", () => {
   let manager: AgentManager;
 
@@ -956,6 +954,8 @@ describe("AgentManager — naming & resolve", () => {
   });
 });
 
+// #144 — a run that RESOLVES with a failed final turn (pi never rejects on
+// retry exhaustion) must map to status "error", not "completed".
 describe("AgentManager — resolved runs with a failed final turn map to error (#144)", () => {
   let manager: AgentManager;
   afterEach(() => manager?.dispose());
