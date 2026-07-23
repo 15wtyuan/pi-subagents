@@ -1,0 +1,116 @@
+import { initTheme } from "@earendil-works/pi-coding-agent";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { AgentManager } from "../src/agent-manager.js";
+import type { AgentRecord } from "../src/types.js";
+import { SessionView } from "../src/ui/session-view.js";
+
+beforeAll(() => initTheme());
+
+const DOWN = "\x1b[B";
+const UP = "\x1b[A";
+const ESC = "\x1b";
+const ENTER = "\r";
+
+function mockSession(messages: any[] = []) {
+  const listeners = new Set<(e: any) => void>();
+  return {
+    messages,
+    subscribe: vi.fn((l: (e: any) => void) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    }),
+    followUp: vi.fn(() => Promise.resolve()),
+    abort: vi.fn(),
+    dispose: vi.fn(),
+    getToolDefinition: () => undefined,
+  };
+}
+
+function makeRecord(session: any, over: Partial<AgentRecord> = {}): AgentRecord {
+  return {
+    id: "a1",
+    name: "brave-otter",
+    type: "general-purpose",
+    description: "do things",
+    status: "running",
+    toolUses: 0,
+    startedAt: Date.now(),
+    session: session as any,
+    lifetimeUsage: { input: 0, output: 0, cacheWrite: 0 },
+    compactionCount: 0,
+    ...over,
+  } as AgentRecord;
+}
+
+function makeManager(records: AgentRecord[]) {
+  return {
+    listAgents: () => records,
+    getRecord: (id: string) => records.find((r) => r.id === id),
+    resolve: (x: string) => records.find((r) => r.id === x || r.name === x),
+    abort: vi.fn(() => true),
+    resume: vi.fn(async (id: string) => records.find((r) => r.id === id)),
+    setViewingAgent: vi.fn(),
+    confirmClose: vi.fn(() => true),
+  } as unknown as AgentManager;
+}
+
+function makeView(records: AgentRecord[], current = records[0]) {
+  const tui = { requestRender: vi.fn(), terminal: { columns: 100, rows: 40 } } as any;
+  const theme = { fg: (_c: string, s: string) => s, bold: (s: string) => s } as any;
+  const keybindings = { matches: () => false } as any;
+  const manager = makeManager(records);
+  const done = vi.fn();
+  const view = new SessionView(tui, theme, keybindings, manager, new Map(), current, () => undefined, done);
+  return { view, manager, done, tui };
+}
+
+describe("SessionView", () => {
+  it("routes submit to followUp while the agent is running", () => {
+    const session = mockSession([]);
+    const { view } = makeView([makeRecord(session, { status: "running" })]);
+    view.submitText("keep going");
+    expect(session.followUp).toHaveBeenCalledWith("keep going");
+  });
+
+  it("routes submit to pendingSteers while queued", () => {
+    const record = makeRecord(mockSession([]), { status: "queued" });
+    const { view } = makeView([record]);
+    view.submitText("queued msg");
+    expect(record.pendingSteers).toEqual(["queued msg"]);
+  });
+
+  it("routes submit to manager.resume when ended", () => {
+    const record = makeRecord(mockSession([]), { status: "completed" });
+    const { view, manager } = makeView([record]);
+    view.submitText("wake up");
+    expect(manager.resume).toHaveBeenCalledWith(record.id, "wake up", expect.any(AbortSignal));
+  });
+
+  it("Esc while running aborts the original run via manager.abort", () => {
+    const record = makeRecord(mockSession([]), { status: "running" });
+    const { view, manager } = makeView([record]);
+    view.handleInput(ESC);
+    expect(manager.abort).toHaveBeenCalledWith(record.id);
+  });
+
+  it("↓ at empty editor activates fleet nav; Enter on main closes the view", () => {
+    const record = makeRecord(mockSession([]));
+    const { view, done } = makeView([record]);
+    view.handleInput(DOWN); // activate nav (editor empty)
+    view.handleInput(UP); // selection to main (index 0)
+    view.handleInput(ENTER);
+    expect(done).toHaveBeenCalled();
+  });
+
+  it("switching to another agent rebinds and settles pending-close on the old one", () => {
+    const a = makeRecord(mockSession([]), { id: "a", name: "amber-fox", closing: true, status: "stopped" });
+    const b = makeRecord(mockSession([]), { id: "b", name: "brave-otter" });
+    const { view, manager } = makeView([a, b], a);
+    // Drive selection deterministically: roster = [main, a, b], target b.
+    (view as any).navActive = true;
+    (view as any).selectedIndex = 2;
+    view.handleInput(ENTER);
+    expect(manager.confirmClose).toHaveBeenCalledWith("a");
+    expect(manager.setViewingAgent).toHaveBeenCalledWith("b");
+  });
+});
