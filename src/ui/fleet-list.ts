@@ -4,7 +4,7 @@
  * Shows `main` + each running/queued subagent as a navigable list. Pressing ↓ (or
  * ←) at an empty prompt activates the list; ↑/↓ move the selection (filled ⏺ marker),
  * Enter opens the selected agent's live conversation overlay, Esc returns to the prompt.
- * A viewer stays open when its agent finishes; ended agents persist until closed.
+ * The SessionView overlay stays open when its agent finishes; ended agents persist until closed.
  *
  * Mechanics (see plan): the list is a `belowEditor` widget (render-only), and ALL key
  * handling goes through `onTerminalInput` — which fires before the focused editor and
@@ -16,8 +16,8 @@
 import { Editor, isKeyRelease, Key, matchesKey } from "@earendil-works/pi-tui";
 import type { AgentManager } from "../agent-manager.js";
 import { type AgentActivity, type Theme } from "./agent-widget.js";
-import { ConversationViewer, VIEWPORT_HEIGHT_PCT } from "./conversation-viewer.js";
 import { agentRecords, buildRoster, type FleetEntry, renderFleetBar } from "./fleet-roster.js";
+import { openSessionView } from "./session-view.js";
 
 // Re-exported for existing test imports (formatters moved to fleet-roster.ts).
 export { formatFleetElapsed, formatFleetTokens } from "./fleet-roster.js";
@@ -55,13 +55,13 @@ export class FleetList {
   private active = false;
   /** 0 = `main`, 1..N = subagents. */
   private selectedIndex = 0;
-  /** Set while a conversation overlay is open; calling it closes the overlay. */
-  private viewerClose: (() => void) | undefined;
-  private viewingAgentId: string | undefined;
+  /** Set while a SessionView overlay is open; the list stays out of keys. */
+  private sessionViewOpen = false;
 
   constructor(
     private manager: AgentManager,
     private agentActivity: Map<string, AgentActivity>,
+    private getCtx: () => { shutdown(): void } | undefined,
   ) {}
 
   // ---- Lifecycle ----
@@ -89,8 +89,8 @@ export class FleetList {
   }
 
   /**
-   * Called when an agent finishes. The viewer (if open on it) stays open so the
-   * final output remains readable, and the ended row stays listed — just refresh.
+   * Called when an agent finishes. The SessionView (if open on it) stays open so
+   * the final output remains readable, and the ended row stays listed — just refresh.
    */
   onAgentFinished(_id: string): void {
     this.update();
@@ -100,13 +100,11 @@ export class FleetList {
     if (this.timer) { clearInterval(this.timer); this.timer = undefined; }
     this.inputUnsub?.();
     this.inputUnsub = undefined;
-    if (this.viewerClose) { this.viewerClose(); this.viewerClose = undefined; }
-    this.viewingAgentId = undefined;
+    this.sessionViewOpen = false;
     if (this.ui && this.widgetRegistered) this.ui.setWidget(FLEET_KEY, undefined);
     this.widgetRegistered = false;
     this.tui = undefined;
     this.active = false;
-    // Null last so a `viewerClose()` microtask above can't re-register the widget.
     this.ui = undefined;
   }
 
@@ -166,7 +164,7 @@ export class FleetList {
     // tap would move/fire twice. Repeats still pass through for held-key nav.
     if (isKeyRelease(data)) return undefined;
     // While an overlay is open, let it own all input.
-    if (this.viewerClose) return undefined;
+    if (this.sessionViewOpen) return undefined;
     // Input listeners fire BEFORE the focused component, and dialogs
     // (ctx.ui.select/confirm/input, pi's own menus) swap the prompt editor out
     // while getEditorText() still reads the detached — empty — editor. So when
@@ -241,47 +239,18 @@ export class FleetList {
       this.ui.notify(`Agent is ${record.status} — no session available.`, "info");
       return;
     }
-    const session = record.session;
-    const activity = this.agentActivity.get(record.id);
-    this.viewingAgentId = record.id;
-
-    void this.ui.custom<undefined>(
-      (tui, theme, keybindings, done) => {
-        this.viewerClose = () => done(undefined);
-        return new ConversationViewer(
-          tui,
-          session,
-          record,
-          activity,
-          theme,
-          done,
-          () => {
-            if (this.manager.abort(record.id)) this.ui?.notify(`Stopped "${record.description}".`, "info");
-          },
-          keybindings,
-          (message: string) => this.manager.steer(record.id, message),
-        );
-      },
-      {
-        overlay: true,
-        overlayOptions: { anchor: "center", width: "90%", maxHeight: `${VIEWPORT_HEIGHT_PCT}%` },
-      },
-    ).then(() => this.clearViewer(), () => this.clearViewer());
-  }
-
-  /** Reset overlay state and return to the list (on close, auto-close, or error). */
-  private clearViewer(): void {
-    // Keep the cursor on the agent we were viewing — re-resolve by id so it
-    // still feels natural if the list reordered (an earlier agent finished)
-    // while the overlay was open. If that agent is gone, leave the index for
-    // update()'s clamp to settle.
-    if (this.viewingAgentId) {
-      const idx = this.roster().findIndex(e => e.kind === "agent" && e.record.id === this.viewingAgentId);
-      if (idx >= 0) this.selectedIndex = idx;
-    }
-    this.viewerClose = undefined;
-    this.viewingAgentId = undefined;
-    this.update();
+    this.deactivate();
+    this.sessionViewOpen = true;
+    void openSessionView({
+      ui: this.ui,
+      manager: this.manager,
+      agentActivity: this.agentActivity,
+      record,
+      getCtx: this.getCtx,
+    }).then(
+      () => { this.sessionViewOpen = false; this.update(); },
+      () => { this.sessionViewOpen = false; this.update(); },
+    );
   }
 
   // ---- Rendering ----
