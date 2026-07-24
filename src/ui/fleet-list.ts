@@ -183,6 +183,21 @@ export class FleetList {
         this.update();
         return { consume: true };
       }
+      // Activate: ↓ at the last line of a non-empty prompt — the same overflow
+      // gesture pi's main editor uses to yield to the fleet list. Without this,
+      // a ↓ at the end of a typed-but-unsubmitted prompt is swallowed by the
+      // editor (moveToLineEnd) and never reaches the list.
+      if (
+        matchesKey(data, "down") &&
+        agentRecords(this.manager).length > 0 &&
+        this.ui.getEditorText() !== "" &&
+        this.isEditorCursorOnLastLine()
+      ) {
+        this.active = true;
+        this.selectedIndex = 0;
+        this.update();
+        return { consume: true };
+      }
       return undefined;
     }
 
@@ -218,6 +233,19 @@ export class FleetList {
   private editorHasFocus(): boolean {
     const focused = (this.tui as { focusedComponent?: unknown } | undefined)?.focusedComponent;
     return focused == null || focused instanceof Editor;
+  }
+
+  /**
+   * Cursor on the focused editor's last logical line — approximates pi's private
+   * `isOnLastVisualLine()` via the public `getCursor()`/`getLines()` API. Used to
+   * let ↓ at the end of a non-empty prompt overflow into the fleet list, the
+   * same gesture that activates nav at an empty prompt.
+   */
+  private isEditorCursorOnLastLine(): boolean {
+    const focused = (this.tui as { focusedComponent?: unknown } | undefined)?.focusedComponent;
+    if (!(focused instanceof Editor)) return false;
+    const lines = focused.getLines();
+    return focused.getCursor().line >= lines.length - 1;
   }
 
   private deactivate(): void {

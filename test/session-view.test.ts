@@ -103,6 +103,17 @@ describe("SessionView", () => {
     expect(done).toHaveBeenCalled();
   });
 
+  it("↓ at the last line of a non-empty editor activates fleet nav (overflow gesture)", () => {
+    const record = makeRecord(mockSession([]));
+    const { view } = makeView([record]);
+    // Type text and land the cursor on the (single) last line.
+    const editor = (view as any).editor;
+    editor.setText("hello");
+    // ↓ now overflows at the last line → activates nav instead of moving to line end.
+    view.handleInput(DOWN);
+    expect((view as any).navActive).toBe(true);
+  });
+
   it("switching to another agent rebinds and settles pending-close on the old one", () => {
     const a = makeRecord(mockSession([]), { id: "a", name: "amber-fox", closing: true, status: "stopped" });
     const b = makeRecord(mockSession([]), { id: "b", name: "brave-otter" });

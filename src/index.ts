@@ -968,6 +968,12 @@ Terse command-style prompts produce shallow, generic work.
           description: "Set to true to run in background. Returns agent ID immediately. You will be notified on completion.",
         }),
       ),
+      auto_close: Type.Optional(
+        Type.Boolean({
+          description:
+            "Set to false to keep the agent after it finishes — it stays listed in the fleet bar, viewable in SessionView, resumable, and steerable, until you close it with close_subagent. Default true: the agent is cleaned up automatically once its completion notification is delivered, so it won't appear in list_subagents or the fleet bar afterwards. Set false when you want to review the agent's transcript or resume it for follow-up work.",
+        }),
+      ),
       resume: Type.Optional(
         Type.String({
           description: "Optional agent ID to resume from. Continues from previous context.",
@@ -1144,6 +1150,7 @@ Terse command-style prompts produce shallow, generic work.
       const thinking = resolvedConfig.thinking;
       const inheritContext = resolvedConfig.inheritContext;
       const runInBackground = resolvedConfig.runInBackground;
+      const autoClose = params.auto_close !== false; // default true
       const isolated = resolvedConfig.isolated;
       const isolation = resolvedConfig.isolation;
       // Whether this spawn writes its .output transcript. Per-agent
@@ -1280,6 +1287,7 @@ Terse command-style prompts produce shallow, generic work.
             isBackground: true,
             isolation,
             invocation: agentInvocation,
+            autoClose,
             ...bgCallbacks,
           });
         } catch (err) {
@@ -1407,6 +1415,7 @@ Terse command-style prompts produce shallow, generic work.
           isolation,
           invocation: agentInvocation,
           signal,
+          autoClose,
           ...fgCallbacks,
         }, (fgAgentId) => {
           // onSpawned: called synchronously after spawn, before onSessionCreated fires.

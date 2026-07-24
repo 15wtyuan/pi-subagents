@@ -85,6 +85,13 @@ export interface AgentRecord {
   type: SubagentType;
   /** Pending-close: close was requested (e.g. while the user was viewing); finalized on view exit or turn end. */
   closing?: boolean;
+  /**
+   * Auto-close after reaching terminal state (completed/stopped/error/aborted).
+   * Default `true` — the agent is removed once its completion notification is
+   * scheduled, matching the pre-close-lifecycle behavior. Set to `false` to keep
+   * the agent alive (listed, resumable, viewable) until an explicit `close_subagent`.
+   */
+  autoClose?: boolean;
   description: string;
   status: "queued" | "running" | "completed" | "steered" | "aborted" | "stopped" | "error";
   result?: string;

@@ -32,6 +32,12 @@ export type CloseOutcome = {
 
 /** Default max concurrent background agents. */
 const DEFAULT_MAX_CONCURRENT = 4;
+/** How long an auto-closing agent lingers after reaching terminal state before
+ *  the cleanup sweeper removes it — lets the orchestrator call get_subagent_result
+ *  and read the result before the record is gone. Matches pre-close-lifecycle behavior. */
+const CLEANUP_DELAY_MS = 10 * 60_000;
+/** Sweep cadence for the cleanup sweeper. */
+const CLEANUP_INTERVAL_MS = 60_000;
 
 /**
  * Validate a caller-supplied SpawnOptions.cwd. `undefined`/`null` mean "unset"
@@ -71,6 +77,14 @@ interface SpawnOptions {
   inheritContext?: boolean;
   thinkingLevel?: ThinkingLevel;
   isBackground?: boolean;
+  /**
+   * Auto-close the agent after it reaches terminal state (completed/stopped/
+   * error/aborted): remove it from the manager once its completion notification
+   * is scheduled, matching pre-close-lifecycle behavior. Default `true`.
+   * Set to `false` to keep the agent alive (listed, resumable, viewable) until
+   * an explicit `close_subagent`.
+   */
+  autoClose?: boolean;
   /**
    * Skip the maxConcurrent queue check for this spawn — start immediately even
    * if the configured concurrency limit would otherwise queue it. Used by the
@@ -115,6 +129,10 @@ export class AgentManager {
   private maxConcurrent: number;
   /** Agent the user is currently viewing in SessionView (close becomes pending-close). */
   private viewingAgentId: string | undefined;
+  /** Periodic sweeper for auto-closing agents (default-on behavior): records that
+   *  reached terminal state > CLEANUP_DELAY_MS ago and have `autoClose !== false`
+   *  are removed. Mirrors the pre-close-lifecycle behavior. */
+  private cleanupInterval: ReturnType<typeof setInterval> | undefined;
   /** Base repos worktrees were created from — so dispose() can prune them all,
    *  not just the parent repo (caller-supplied cwd can target other repos). */
   private worktreeRepos = new Set<string>();
@@ -136,6 +154,12 @@ export class AgentManager {
     this.onCompact = onCompact;
     this.onClose = onClose;
     this.maxConcurrent = maxConcurrent;
+    // Sweep every minute for auto-closing agents past their linger window.
+    // Only acts on records with autoClose !== false (the default) that reached
+    // terminal state, mirroring the pre-close-lifecycle behavior. autoClose ===
+    // false records are kept alive until explicit close_subagent.
+    this.cleanupInterval = setInterval(() => this.cleanupAutoClosed(), CLEANUP_INTERVAL_MS);
+    this.cleanupInterval.unref();
   }
 
   /** Update the max concurrent background agents limit. */
@@ -186,6 +210,7 @@ export class AgentManager {
       // have no inline surface — stay visible instead of vanishing.
       isBackground: options.isBackground,
       invocation: options.invocation,
+      autoClose: options.autoClose ?? true,
     };
     this.agents.set(id, record);
 
@@ -360,6 +385,7 @@ export class AgentManager {
           try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
           this.drainQueue();
         }
+        this.maybeAutoClose(record);
         return responseText;
       })
       .catch((err) => {
@@ -402,6 +428,7 @@ export class AgentManager {
           this.onComplete?.(record);
           this.drainQueue();
         }
+        this.maybeAutoClose(record);
         return "";
       });
 
@@ -618,6 +645,37 @@ export class AgentManager {
     this.onClose?.(record, wasPending);
   }
 
+  /**
+   * Auto-close after terminal state when `autoClose !== false` (the default).
+   * Non-viewed agents are left in the map for the cleanup sweeper to remove
+   * after CLEANUP_DELAY_MS (so get_subagent_result still works in the window
+   * between completion notification and cleanup — matching pre-close-lifecycle
+   * behavior). A viewed agent can't be pulled out from under the SessionView,
+   * so it becomes pending-close instead (finalized when the view leaves).
+   */
+  private maybeAutoClose(record: AgentRecord): void {
+    if (record.autoClose === false) return; // kept alive until explicit close_subagent
+    if (record.closing) return;             // already pending-close (explicit close racing completion)
+    if (this.viewingAgentId === record.id) {
+      record.closing = true;                // SessionView is showing it — finalize on view exit
+    }
+    // Non-viewed: nothing to do here — cleanupAutoClosed() reaps it after the linger window.
+  }
+
+  /** Periodic sweeper: remove auto-closing records past their linger window. */
+  private cleanupAutoClosed(): void {
+    const cutoff = Date.now() - CLEANUP_DELAY_MS;
+    for (const [id, record] of this.agents) {
+      if (record.autoClose === false) continue;          // kept alive explicitly
+      if (record.closing) continue;                      // pending-close — confirmClose finalizes
+      if (record.status === "running" || record.status === "queued") continue;
+      if ((record.completedAt ?? 0) >= cutoff) continue; // still within the linger window
+      try { record.session?.dispose?.(); } catch { /* ignore */ }
+      record.session = undefined;
+      this.agents.delete(id);
+    }
+  }
+
   /** Mark the agent the user is currently viewing (SessionView). Close on a viewed agent becomes pending-close. */
   setViewingAgent(id: string | undefined): void {
     this.viewingAgentId = id;
@@ -736,6 +794,10 @@ export class AgentManager {
   dispose() {
     // Clear queue
     this.queue = [];
+    if (this.cleanupInterval) {
+      clearInterval(this.cleanupInterval);
+      this.cleanupInterval = undefined;
+    }
     for (const record of this.agents.values()) {
       record.session?.dispose();
     }

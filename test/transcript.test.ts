@@ -80,6 +80,25 @@ describe("SubagentTranscript", () => {
     expect(tr.pendingFollowUp).toBe(2);
   });
 
+  it("renders pending steering/follow-up as dim placeholders until consumed", () => {
+    const session = mockSession([]);
+    const theme = { fg: (_c: string, s: string) => s } as any;
+    const tr = new SubagentTranscript(tui, "/tmp", theme);
+    tr.bind(mockRecord(session));
+
+    // Queue two messages — they should render as dim placeholders.
+    session.emit({ type: "queue_update", steering: ["redirect here"], followUp: ["next task"] });
+    const rendered = tr.render(100, 40).join("\n");
+    expect(rendered).toContain("Steering: redirect here");
+    expect(rendered).toContain("Follow-up: next task");
+
+    // Message consumed (queue drains) — placeholders disappear.
+    session.emit({ type: "queue_update", steering: [], followUp: [] });
+    const afterRender = tr.render(100, 40).join("\n");
+    expect(afterRender).not.toContain("Steering:");
+    expect(afterRender).not.toContain("Follow-up:");
+  });
+
   it("auto-follows bottom and supports scrolling up with floor/ceiling clamps", () => {
     const messages: any[] = [];
     for (let i = 0; i < 50; i++) messages.push({ role: "user", content: `line ${i}` });

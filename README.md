@@ -289,6 +289,7 @@ Launch a sub-agent.
 | `thinking` | string | no | Thinking level: off, minimal, low, medium, high, xhigh, max (availability depends on pi version and model) |
 | `max_turns` | number | no | Max agentic turns. Omit for unlimited (default) |
 | `run_in_background` | boolean | no | Run without blocking |
+| `auto_close` | boolean | no | Clean up automatically after completion (default `true`). Set `false` to keep the agent listed, viewable, resumable, and steerable until `close_subagent` |
 | `resume` | string | no | Agent id or name to resume a previous session |
 | `isolated` | boolean | no | No extension/MCP tools |
 | `isolation` | `"worktree"` | no | Run in an isolated git worktree |

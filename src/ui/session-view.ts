@@ -94,7 +94,7 @@ export class SessionView implements Component {
     private done: (result: undefined) => void,
   ) {
     this.current = initial;
-    this.transcript = new SubagentTranscript(tui, this.cwdOf());
+    this.transcript = new SubagentTranscript(tui, this.cwdOf(), theme);
 
     const editorTheme: EditorTheme = {
       borderColor: (text: string) => theme.fg("borderMuted", text),
@@ -110,6 +110,10 @@ export class SessionView implements Component {
 
     this.bindCurrent(initial);
     this.tickTimer = setInterval(() => this.tui.requestRender(), 200);
+    // Clear the terminal scrollback on entry. The overlay only covers rows it
+    // renders; main-TUI content already scrolled into history stays readable
+    // above the overlay otherwise (#x2192: scrolling up reveals the main chat).
+    (this.tui.terminal as { write?: (s: string) => void })?.write?.("\x1b[3J");
   }
 
   dispose(): void {
@@ -156,6 +160,12 @@ export class SessionView implements Component {
 
   // ---- Input ----
 
+  /** Cursor on the editor's last logical line (approximates `isOnLastVisualLine`, which is private). */
+  private isCursorOnLastLine(): boolean {
+    const lines = this.editor.getLines();
+    return this.editor.getCursor().line >= lines.length - 1;
+  }
+
   handleInput(data: string): void {
     if (isKeyRelease(data)) return;
 
@@ -185,6 +195,19 @@ export class SessionView implements Component {
 
     // Activate nav: ↓ or ← at an empty editor (mirrors the main FleetList).
     if ((matchesKey(data, "down") || matchesKey(data, "left")) && this.editor.getText() === "") {
+      this.navActive = true;
+      this.tui.requestRender();
+      return;
+    }
+    // Activate nav: ↓ at the last line of a non-empty editor (mirrors the
+    // main editor's end-of-buffer overflow — pi's Editor would otherwise
+    // swallow the key as moveToLineEnd, never yielding to the fleet bar).
+    if (
+      matchesKey(data, "down") &&
+      this.editor.getText() !== "" &&
+      this.isCursorOnLastLine() &&
+      !this.editor.isShowingAutocomplete()
+    ) {
       this.navActive = true;
       this.tui.requestRender();
       return;

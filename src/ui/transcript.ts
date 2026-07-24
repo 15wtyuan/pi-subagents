@@ -21,12 +21,17 @@ import {
   ToolExecutionComponent,
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
-import { Container, type TUI } from "@earendil-works/pi-tui";
+import { Container, type TUI, truncateToWidth } from "@earendil-works/pi-tui";
 import { extractText } from "../context.js";
 import type { AgentRecord } from "../types.js";
 
 type SessionMessage = AgentSession["messages"][number];
 type Truncation = Parameters<BashExecutionComponent["setComplete"]>[2];
+
+/** Structural subset of the shared `Theme` — only the dim-color helper is needed. */
+export interface TranscriptTheme {
+  fg(color: "dim", text: string): string;
+}
 
 export class SubagentTranscript {
   private container = new Container();
@@ -36,13 +41,14 @@ export class SubagentTranscript {
   private scrollOffset = 0;
   private autoFollow = true;
   private lastViewportHeight = 0;
-  private queuedSteering = 0;
-  private queuedFollowUp = 0;
+  private queuedSteering: string[] = [];
+  private queuedFollowUp: string[] = [];
   private lastRecord: AgentRecord | undefined;
 
   constructor(
     private tui: TUI,
     private cwd: string,
+    private theme?: TranscriptTheme,
   ) {}
 
   get atBottom(): boolean {
@@ -50,11 +56,11 @@ export class SubagentTranscript {
   }
 
   get pendingSteering(): number {
-    return this.queuedSteering;
+    return this.queuedSteering.length;
   }
 
   get pendingFollowUp(): number {
-    return this.queuedFollowUp;
+    return this.queuedFollowUp.length;
   }
 
   /** Rebuild from the record's session history and subscribe for live updates. */
@@ -66,8 +72,8 @@ export class SubagentTranscript {
     this.streamingComponent = undefined;
     this.scrollOffset = 0;
     this.autoFollow = true;
-    this.queuedSteering = 0;
-    this.queuedFollowUp = 0;
+    this.queuedSteering = [];
+    this.queuedFollowUp = [];
 
     const session = record.session;
     if (!session) return;
@@ -186,8 +192,8 @@ export class SubagentTranscript {
         break;
       }
       case "queue_update": {
-        this.queuedSteering = event.steering.length;
-        this.queuedFollowUp = event.followUp.length;
+        this.queuedSteering = [...event.steering];
+        this.queuedFollowUp = [...event.followUp];
         break;
       }
       case "compaction_end": {
@@ -287,12 +293,33 @@ export class SubagentTranscript {
   render(width: number, height: number): string[] {
     this.lastViewportHeight = height;
     const all = this.container.render(width);
-    const maxScroll = Math.max(0, all.length - height);
+    // Pending steering/follow-up messages append as dim placeholders, mirroring
+    // the main editor's updatePendingMessagesDisplay(): they fill the window
+    // between queueing a message and the agent consuming it (which fires
+    // message_start(user) → a real UserMessageComponent and, in the same batch,
+    // drops the text from the queue so the placeholder disappears). Without
+    // these, a queued message is invisible until consumed — readers assume the
+    // composer is broken.
+    const combined = [...all, ...this.renderPending(width)];
+    const maxScroll = Math.max(0, combined.length - height);
     if (this.autoFollow) this.scrollOffset = maxScroll;
     this.scrollOffset = Math.min(this.scrollOffset, maxScroll);
     this.autoFollow = this.scrollOffset >= maxScroll;
-    const visible = all.slice(this.scrollOffset, this.scrollOffset + height);
+    const visible = combined.slice(this.scrollOffset, this.scrollOffset + height);
     while (visible.length < height) visible.push("");
     return visible;
+  }
+
+  private renderPending(width: number): string[] {
+    if (!this.theme) return [];
+    if (this.queuedSteering.length === 0 && this.queuedFollowUp.length === 0) return [];
+    const lines: string[] = [];
+    for (const message of this.queuedSteering) {
+      lines.push(truncateToWidth(`  ${this.theme.fg("dim", `Steering: ${message}`)}`, width));
+    }
+    for (const message of this.queuedFollowUp) {
+      lines.push(truncateToWidth(`  ${this.theme.fg("dim", `Follow-up: ${message}`)}`, width));
+    }
+    return lines;
   }
 }
