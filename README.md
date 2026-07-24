@@ -13,8 +13,8 @@ https://github.com/user-attachments/assets/8685261b-9338-4fea-8dfe-1c590d5df543
 - **Claude Code look & feel** — same tool names, calling conventions, and UI patterns (`Agent`, `get_subagent_result`, `steer_subagent`) — feels native
 - **Parallel background agents** — spawn multiple agents that run concurrently with automatic queuing (configurable concurrency limit, default 4) and smart group join (consolidated notifications)
 - **Live widget UI** — persistent above-editor widget with animated spinners, live tool activity, token counts, and colored status icons. Configurable via `/agents → Settings → Widget`: `all` (every agent), `background` (default — hides foreground runs, which already render inline as the `Agent` tool result), or `off`
-- **FleetView** — Claude Code-style navigable list of `main` + every subagent rendered below the editor (earliest-launched first). Press `↓` (or `←`) at an empty prompt to jump in, `↑`/`↓` to move the selection, `Enter` to open the selected agent's full-screen SessionView, `Esc` to return. Ended agents stay listed until closed. Toggle via `/agents → Settings → Fleet view`
-- **SessionView** — a full-screen session view for any subagent, built on pi's native chat components: the agent's live transcript renders with pi's own message components and a real editor sits at the bottom, so you can chat with the subagent directly (your message is delivered as a user turn, same path as `steer_subagent`). An embedded fleet bar switches between `main` and every open subagent without leaving the view; `Esc` interrupts the running turn. Open it from FleetView's `Enter` or `/agents → Running agents`
+- **FleetView** — Claude Code-style navigable list of `main` + every subagent rendered below the editor (earliest-launched first). Press `↓` (or `←`) at an empty prompt to jump in, `↑`/`↓` to move the selection, `Enter` to view the selected agent in the main TUI, `Esc` to return. Ended agents stay listed until closed. Toggle via `/agents → Settings → Fleet view`
+- **View subagents in the main TUI** — selecting a subagent points pi's own transcript, footer, editor, and title at that subagent's live session (via pi's `ui.setRenderedSession` API), so its conversation renders through the exact same components as the main session and you chat with it using the real prompt editor — no separate viewer. Select `main` in the fleet bar to return. Requires pi ≥ 0.82.0
 - **Memorable agent names** — every subagent gets a short random name (e.g. `brave-otter`) at spawn, usable in place of its id anywhere an agent id is accepted (`get_subagent_result`, `steer_subagent`, `close_subagent`, `resume`), resolved case-insensitively
 - **Custom agent types** — define agents in `.pi/agents/<name>.md` or `.agents/agents/<name>.md` (project) or globally, with YAML frontmatter: custom system prompts, model selection, thinking levels, tool restrictions
 - **Mid-run steering** — inject messages into running agents to redirect their work without restarting
@@ -111,7 +111,7 @@ The token field is annotated with two optional signals inside parens:
 - **`NN%`** — context-window utilization (color-coded: <70% dim, 70–85% warning, ≥85% error). Omitted when the model has no declared `contextWindow`, or briefly right after compaction.
 - **`⇊N`** — number of times the session has compacted, when > 0. Stays dim; the percent's color carries urgency.
 
-### FleetView and SessionView
+### FleetView and viewing subagents
 
 While subagents are running, a Claude Code-style navigable list renders **below** the editor:
 
@@ -124,11 +124,11 @@ While subagents are running, a Claude Code-style navigable list renders **below*
                                                                                    ↓ 3 more
 ```
 
-The list is ordered earliest-launched first, and shows every subagent — running, queued, or ended — until it is closed. At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list; the selected row is marked `●`, the rest `○`. `↑`/`↓` move the selection, `Enter` opens the selected agent's **SessionView**, and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the normal view. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty. Disable it entirely via `/agents → Settings → Fleet view`.
+The list is ordered earliest-launched first, and shows every subagent — running, queued, or ended — until it is closed. At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list; the selected row is marked `●`, the rest `○`. `↑`/`↓` move the selection, `Enter` opens the selected agent **in the main TUI**, and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the main session. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty (or `↓` at the last line of a non-empty prompt, which yields to the list). Disable it entirely via `/agents → Settings → Fleet view`.
 
-**SessionView** is a full-screen overlay built on pi's native chat components. The selected agent's live transcript renders with pi's own message components, and a real editor sits at the bottom — so you can **chat with the subagent directly**: type a message and send it, and it is delivered as a user turn (same mechanism as the `steer_subagent` tool), with the reply streaming into the transcript you're watching. An embedded fleet bar at the bottom switches between `main` and every open subagent without leaving the view. `Esc` interrupts the running turn.
+**Viewing a subagent** points pi's *main* render pipeline — transcript, footer, prompt editor, and terminal title — at that subagent's live session, via pi's `ui.setRenderedSession(...)` extension API (**pi ≥ 0.82.0**). The subagent's conversation renders through the same components as the main session (streaming, tool calls, thinking, markdown all identical), and the prompt editor is the real one: **type and send to chat with the subagent directly** — a running agent is steered, an idle one continues its conversation. The subagent keeps running in the background. Select `main` (or another agent) in the fleet bar to switch; nothing is disposed. On pi < 0.82.0 the fleet bar still lists agents, but opening one has no effect.
 
-Ended subagents (completed, stopped, errored, aborted) **persist** — they stay listed in FleetView, openable in SessionView, and resumable — until you close them with the `close_subagent` tool or the session ends. A session switch or restart closes everything.
+Ended subagents (completed, stopped, errored, aborted) **persist** — listed in FleetView, viewable, and resumable — for 10 minutes by default (`auto_close: true`), or until you close them with `close_subagent` when spawned with `auto_close: false`. A session switch or restart closes everything.
 
 Individual agent results render Claude Code-style in the conversation:
 
@@ -653,9 +653,8 @@ src/
   env.ts              # Environment detection (git, platform)
   ui/
     agent-widget.ts     # Persistent widget: spinners, activity, status icons, theming
-    fleet-roster.ts     # Shared roster model + fleet bar rendering (FleetView + SessionView)
-    transcript.ts       # Live subagent transcript built on pi's native chat components
-    session-view.ts     # Full-screen SessionView: editor + transcript + embedded fleet bar
+    fleet-roster.ts     # Shared roster model + fleet bar rendering
+    fleet-list.ts       # FleetView list + fleet bar; views subagents via ui.setRenderedSession
 ```
 
 ## License

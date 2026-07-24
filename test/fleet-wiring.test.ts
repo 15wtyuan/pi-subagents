@@ -46,6 +46,7 @@ function uiCtx() {
     onTerminalInput: vi.fn(() => vi.fn()),
     getEditorText: vi.fn(() => ""),
     custom: vi.fn(),
+    setRenderedSession: vi.fn(() => Promise.resolve()),
   };
 }
 

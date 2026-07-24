@@ -13,11 +13,12 @@
  * The roster model + bar rendering live in `fleet-roster.ts` (shared with SessionView).
  */
 
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { Editor, isKeyRelease, Key, matchesKey } from "@earendil-works/pi-tui";
 import type { AgentManager } from "../agent-manager.js";
+import type { AgentRecord } from "../types.js";
 import { type AgentActivity, type Theme } from "./agent-widget.js";
 import { agentRecords, buildRoster, type FleetEntry, renderFleetBar } from "./fleet-roster.js";
-import { openSessionView } from "./session-view.js";
 
 // Re-exported for existing test imports (formatters moved to fleet-roster.ts).
 export { formatFleetElapsed, formatFleetTokens } from "./fleet-roster.js";
@@ -37,10 +38,14 @@ export type FleetUICtx = {
   onTerminalInput(handler: (data: string) => { consume?: boolean; data?: string } | undefined): () => void;
   getEditorText(): string;
   notify(message: string, type?: "info" | "warning" | "error"): void;
-  custom<T>(
-    factory: (tui: any, theme: Theme, keybindings: any, done: (result: T) => void) => { render(width: number): string[]; invalidate(): void; dispose?(): void },
-    options?: { overlay?: boolean; overlayOptions?: unknown; onHandle?: (handle: unknown) => void },
-  ): Promise<T>;
+  /**
+   * Point the main TUI's render tree (transcript, footer, editor submit
+   * routing, title) at `session`, or pass `undefined` to return to the running
+   * session. The running session keeps executing in the background — nothing is
+   * disposed. Provided at runtime by pi; declared structurally because the
+   * installed pi-coding-agent typings may predate it.
+   */
+  setRenderedSession(session: AgentSession | undefined): Promise<void>;
 };
 
 export class FleetList {
@@ -55,13 +60,12 @@ export class FleetList {
   private active = false;
   /** 0 = `main`, 1..N = subagents. */
   private selectedIndex = 0;
-  /** Set while a SessionView overlay is open; the list stays out of keys. */
-  private sessionViewOpen = false;
+  /** Id of the agent currently presented in the main TUI (undefined = main session in front). */
+  private presentedId: string | undefined;
 
   constructor(
     private manager: AgentManager,
     private agentActivity: Map<string, AgentActivity>,
-    private getCtx: () => { shutdown(): void } | undefined,
   ) {}
 
   // ---- Lifecycle ----
@@ -100,7 +104,9 @@ export class FleetList {
     if (this.timer) { clearInterval(this.timer); this.timer = undefined; }
     this.inputUnsub?.();
     this.inputUnsub = undefined;
-    this.sessionViewOpen = false;
+    // Return the main TUI to the foreground before we drop the ui handle, and
+    // finalize any pending-close on the agent still presented.
+    this.restoreToMain();
     if (this.ui && this.widgetRegistered) this.ui.setWidget(FLEET_KEY, undefined);
     this.widgetRegistered = false;
     this.tui = undefined;
@@ -163,8 +169,6 @@ export class FleetList {
     // emits both, and matchesKey matches either) — act on press only, or every
     // tap would move/fire twice. Repeats still pass through for held-key nav.
     if (isKeyRelease(data)) return undefined;
-    // While an overlay is open, let it own all input.
-    if (this.sessionViewOpen) return undefined;
     // Input listeners fire BEFORE the focused component, and dialogs
     // (ctx.ui.select/confirm/input, pi's own menus) swap the prompt editor out
     // while getEditorText() still reads the detached — empty — editor. So when
@@ -256,29 +260,95 @@ export class FleetList {
 
   private openSelected(): void {
     const entry = this.roster()[this.selectedIndex];
+    if (!this.ui) return;
+
+    // `main` → return the main TUI to the foreground.
     if (!entry || entry.kind === "main") {
-      // `main` = return to the prompt; the native transcript is already shown.
+      this.restoreToMain();
       this.deactivate();
       return;
     }
+
     const record = entry.record;
-    if (!this.ui) return;
     if (!record.session) {
       this.ui.notify(`Agent is ${record.status} — no session available.`, "info");
       return;
     }
+
+    // Already presenting this agent → just collapse nav, stay on it.
+    if (this.presentedId === record.id) {
+      this.deactivate();
+      return;
+    }
+
+    this.presentTo(record);
     this.deactivate();
-    this.sessionViewOpen = true;
-    void openSessionView({
-      ui: this.ui,
-      manager: this.manager,
-      agentActivity: this.agentActivity,
-      record,
-      getCtx: this.getCtx,
-    }).then(
-      () => { this.sessionViewOpen = false; this.update(); },
-      () => { this.sessionViewOpen = false; this.update(); },
-    );
+  }
+
+  /**
+   * Present a subagent session in the main TUI. Auto-restores any prior
+   * presentation first (pi restores internally too, but we must run OUR
+   * confirmClose for the agent being left).
+   */
+  private presentTo(record: AgentRecord): void {
+    if (!this.ui || !record.session) return;
+    this.settleLeaving();
+    this.presentedId = record.id;
+    this.manager.setViewingAgent(record.id);
+    void this.ui.setRenderedSession(record.session).catch(() => {
+      // Present failed — roll back so we don't strand the view state.
+      this.presentedId = undefined;
+      this.manager.setViewingAgent(undefined);
+      this.update();
+    });
+    this.update();
+  }
+
+  /** Return the main TUI to the foreground. Idempotent. */
+  private restoreToMain(): void {
+    if (!this.ui) return;
+    if (this.presentedId === undefined) return; // already on main — nothing to reconcile
+    this.settleLeaving();
+    void this.ui.setRenderedSession(undefined).catch(() => {});
+    this.presentedId = undefined;
+    this.manager.setViewingAgent(undefined);
+    this.update();
+  }
+
+  /**
+   * Finalize the currently-presented agent's pending-close, if it is closing.
+   * Mirrors the old SessionView.leaveCurrent/dispose confirmClose trigger.
+   */
+  private settleLeaving(): void {
+    if (this.presentedId === undefined) return;
+    const leaving = this.manager.getRecord(this.presentedId);
+    if (leaving?.closing) this.manager.confirmClose(leaving.id);
+  }
+
+  /**
+   * Present an agent programmatically (from the `/agents → Running agents`
+   * menu). Routes through the same state machine so `presentedId` stays in sync.
+   */
+  presentAgent(record: AgentRecord): void {
+    if (!this.ui) return;
+    if (record.status === "queued" || !record.session) {
+      this.ui.notify(`Agent is ${record.status} — no session available.`, "info");
+      return;
+    }
+    this.presentTo(record);
+  }
+
+  /**
+   * Called when the MAIN session is replaced (/new, /resume, /fork, /reload).
+   * pi auto-restores the main render tree itself, so we only reconcile our own
+   * state: finalize any pending-close and drop the presentation marker. Does
+   * NOT call restoreMainSession (pi already did).
+   */
+  onMainSessionSwitched(): void {
+    this.settleLeaving();
+    this.presentedId = undefined;
+    this.manager.setViewingAgent(undefined);
+    this.update();
   }
 
   // ---- Rendering ----

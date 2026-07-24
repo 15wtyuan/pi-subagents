@@ -36,10 +36,11 @@ function makeRecord(over: Partial<AgentRecord> = {}): AgentRecord {
   } as AgentRecord;
 }
 
-/** Fake manager exposing only what FleetList / SessionView touch. */
+/** Fake manager exposing only what FleetList touches. */
 function fakeManager(agents: AgentRecord[]): AgentManager {
   return {
     listAgents: () => agents,
+    getRecord: (id: string) => agents.find((a) => a.id === id),
     abort: () => true,
     steer: vi.fn(() => true),
     setViewingAgent: vi.fn(),
@@ -52,19 +53,17 @@ interface Harness {
   fleet: FleetList;
   ui: FleetUICtx;
   manager: AgentManager;
-  /** The overlay component (a real SessionView) once one is opened. */
-  overlayComponent: () => { handleInput(data: string): void } | undefined;
   /** Feed a key to the registered input handler; returns the consume result. */
   press: (data: string) => { consume?: boolean } | undefined;
   /** Render the currently-registered below-editor widget at the given width. */
   render: (width?: number) => string[];
   setEditorText: (t: string) => void;
-  /** Whether an overlay has been opened. */
-  overlayOpened: () => boolean;
-  /** Whether the most recently opened overlay's `done` was invoked (closed). */
-  overlayClosed: () => boolean;
-  /** Simulate the viewer closing itself (Esc → done); flushes the close microtask. */
-  closeOverlay: () => Promise<void>;
+  /** The session currently pointed at by setRenderedSession (undefined = main). */
+  renderedSession: () => unknown;
+  /** All setRenderedSession args in call order. */
+  renderCalls: () => unknown[];
+  /** True once any agent session has been presented. */
+  presented: () => boolean;
   /** The fake `tui` handed to the widget factory; tests set `focusedComponent` on it. */
   widgetTui: { requestRender(): void; focusedComponent?: unknown };
 }
@@ -73,10 +72,8 @@ function harness(agents: AgentRecord[]): Harness {
   let inputHandler: ((data: string) => { consume?: boolean } | undefined) | undefined;
   let widgetFactory: ((tui: any, theme: any) => { render(w: number): string[] }) | undefined;
   let editorText = "";
-  let opened = false;
-  let closed = false;
-  let overlayDone: ((r: undefined) => void) | undefined;
-  let overlayComponent: { handleInput(data: string): void } | undefined;
+  let renderedSession: unknown;
+  let renderCalls: Array<unknown> = [];
   const fakeTui = {
     requestRender: () => {},
     terminal: { columns: 120, rows: 40 },
@@ -87,20 +84,15 @@ function harness(agents: AgentRecord[]): Harness {
     onTerminalInput: (h) => { inputHandler = h; return () => { inputHandler = undefined; }; },
     getEditorText: () => editorText,
     notify: () => {},
-    custom: ((factory: any) => {
-      opened = true;
-      return new Promise<undefined>((resolve) => {
-        const done = (r: undefined) => { closed = true; overlayDone = undefined; resolve(r); };
-        overlayDone = done;
-        // Construct the overlay component so it binds (SessionView.bindCurrent
-        // calls manager.setViewingAgent), and keep it so tests can drive input.
-        overlayComponent = factory(fakeTui, theme, undefined, done);
-      });
-    }) as FleetUICtx["custom"],
+    setRenderedSession: (session) => {
+      renderedSession = session;
+      renderCalls.push(session);
+      return Promise.resolve();
+    },
   };
 
   const manager = fakeManager(agents);
-  const fleet = new FleetList(manager, new Map(), () => undefined);
+  const fleet = new FleetList(manager, new Map());
   fleet.setUICtx(ui);
   fleet.update();
 
@@ -108,13 +100,15 @@ function harness(agents: AgentRecord[]): Harness {
     fleet,
     ui,
     manager,
-    overlayComponent: () => overlayComponent,
     press: (data) => inputHandler?.(data),
     render: (width = 120) => (widgetFactory ? widgetFactory(fakeTui, theme).render(width) : []),
     setEditorText: (t) => { editorText = t; },
-    overlayOpened: () => opened,
-    overlayClosed: () => closed,
-    closeOverlay: async () => { overlayDone?.(undefined); await Promise.resolve(); },
+    /** The session currently pointed at by setRenderedSession (undefined = main). */
+    renderedSession: () => renderedSession,
+    /** All setRenderedSession args in call order. */
+    renderCalls: () => renderCalls,
+    /** True once any agent session has been presented. */
+    presented: () => renderCalls.some((s) => s !== undefined),
     widgetTui: fakeTui,
   };
 }
@@ -228,10 +222,10 @@ describe("FleetList navigation", () => {
       const agents = [makeRecord({ id: "a1" })];
       const listAgents = vi.fn(() => agents);
       const manager = { listAgents, abort: () => true } as unknown as AgentManager;
-      const fleet = new FleetList(manager, new Map(), () => undefined);
+      const fleet = new FleetList(manager, new Map());
       fleet.setUICtx({
         setWidget: () => {}, onTerminalInput: () => () => {}, getEditorText: () => "",
-        notify: () => {}, custom: (() => new Promise<undefined>(() => {})) as FleetUICtx["custom"],
+        notify: () => {}, setRenderedSession: () => Promise.resolve(),
       });
       fleet.update();          // shows list, arms the timer
       fleet.setEnabled(false); // hides, clears the timer
@@ -369,62 +363,97 @@ describe("FleetList rendering", () => {
   });
 });
 
-describe("FleetList overlay lifecycle", () => {
+describe("FleetList presentation lifecycle", () => {
   it("Enter on 'main' just deactivates (no overlay)", () => {
     const h = harness([makeRecord()]);
     h.press(DOWN); // active, index 0 (main)
     h.press(ENTER);
-    expect(h.overlayOpened()).toBe(false); // never opened an overlay
+    expect(h.presented()).toBe(false); // never presented an agent
     expect(h.render().some(l => l.includes("←/↓ agents"))).toBe(true);
   });
 
-  it("Enter on an agent opens SessionView, bound to that agent (setViewingAgent)", () => {
-    const agents = [makeRecord({ id: "live", description: "the one" })];
+  it("Enter on an agent presents that agent's session and marks it viewed", () => {
+    const session = { id: "sess-live" } as any;
+    const agents = [makeRecord({ id: "live", description: "the one", session })];
     const h = harness(agents);
     h.press(DOWN);  // activate (main)
     h.press(DOWN);  // → the agent
-    h.press(ENTER); // open SessionView
+    h.press(ENTER); // present it
 
-    expect(h.overlayOpened()).toBe(true);
-    expect(h.overlayComponent()).toBeDefined();
-    // SessionView.bindCurrent binds the view to the selected agent.
+    expect(h.renderedSession()).toBe(session);
     expect(h.manager.setViewingAgent).toHaveBeenCalledWith("live");
   });
 
-  it("stays out of the keyboard while a SessionView overlay is open", () => {
-    const agents = [makeRecord({ id: "live", description: "the one" })];
+  it("keeps responding to fleet-bar keys while an agent is presented (can switch/return)", () => {
+    const session = { id: "sess-live" } as any;
+    const agents = [makeRecord({ id: "live", description: "the one", session })];
     const h = harness(agents);
     h.press(DOWN);  // activate (main)
     h.press(DOWN);  // → the agent
-    h.press(ENTER); // open SessionView (sets sessionViewOpen)
-    // The overlay owns input now: the fleet list ignores keys until it closes.
-    expect(h.press(DOWN)).toBeUndefined();
-    expect(h.press(ENTER)).toBeUndefined();
-  });
-
-  it("re-arms the fleet list after the SessionView overlay closes", async () => {
-    const agents = [makeRecord({ id: "live", description: "the one" })];
-    const h = harness(agents);
-    h.press(DOWN);
-    h.press(DOWN);
-    h.press(ENTER);
-    expect(h.press(DOWN)).toBeUndefined(); // blocked while open
-    await h.closeOverlay();                // overlay resolves → sessionViewOpen cleared
-    // Keys flow again (prompt is empty, so ↓ re-activates the list).
+    h.press(ENTER); // present it
+    // Unlike the old overlay, the fleet bar stays live: ↓ at an empty prompt
+    // re-activates nav so the user can switch agents or return to main.
     expect(h.press(DOWN)).toEqual({ consume: true });
   });
 
-  it("does NOT auto-close when the viewed agent finishes (final output stays readable)", () => {
-    const agents = [makeRecord({ id: "live", description: "the one" })];
+  it("returns to the main session when 'main' is selected", () => {
+    const session = { id: "sess-live" } as any;
+    const agents = [makeRecord({ id: "live", description: "the one", session })];
+    const h = harness(agents);
+    h.press(DOWN);  // activate (main)
+    h.press(DOWN);  // → the agent
+    h.press(ENTER); // present it
+    expect(h.renderedSession()).toBe(session);
+
+    h.press(DOWN);  // re-activate nav (prompt empty); selection resets to main (index 0)
+    h.press(ENTER); // select main → restore
+    expect(h.renderedSession()).toBeUndefined();       // back to main session
+    expect(h.manager.setViewingAgent).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("finalizes a closing agent's pending-close when returning to main", () => {
+    const session = { id: "sess-c" } as any;
+    const agents = [makeRecord({ id: "c", description: "winding down", status: "running", session })];
+    const h = harness(agents);
+    h.press(DOWN); h.press(DOWN); h.press(ENTER); // present c
+    // c is closed while viewed → pending-close.
+    agents[0] = makeRecord({ id: "c", description: "winding down", status: "stopped", closing: true, session });
+    h.press(DOWN); h.press(ENTER);   // re-activate (selection resets to main) → return to main
+    expect(h.manager.confirmClose).toHaveBeenCalledWith("c");
+    expect(h.renderedSession()).toBeUndefined();
+  });
+
+  it("switching from a closing agent to another finalizes the first's pending-close", () => {
+    const sa = { id: "sess-a" } as any;
+    const sb = { id: "sess-b" } as any;
+    const agents = [
+      makeRecord({ id: "a", description: "first", status: "running", session: sa }),
+      makeRecord({ id: "b", description: "second", status: "running", session: sb }),
+    ];
+    const h = harness(agents);
+    h.press(DOWN); h.press(DOWN); h.press(ENTER); // present a (roster: main, a, b)
+    expect(h.renderedSession()).toBe(sa);
+    // a is closed while viewed → pending-close.
+    agents[0] = makeRecord({ id: "a", description: "first", status: "stopped", closing: true, session: sa });
+    // Switch to b.
+    h.press(DOWN); h.press(DOWN); h.press(DOWN); h.press(ENTER); // nav to b, present it
+    expect(h.manager.confirmClose).toHaveBeenCalledWith("a");
+    expect(h.renderedSession()).toBe(sb);
+    expect(h.manager.setViewingAgent).toHaveBeenLastCalledWith("b");
+  });
+
+  it("does NOT auto-return when the viewed agent finishes (final output stays readable)", () => {
+    const session = { id: "sess-live" } as any;
+    const agents = [makeRecord({ id: "live", description: "the one", session })];
     const h = harness(agents);
     h.press(DOWN); // active (main)
     h.press(DOWN); // → the agent
-    h.press(ENTER); // opens overlay
-    expect(h.overlayOpened()).toBe(true);
+    h.press(ENTER); // present it
+    expect(h.renderedSession()).toBe(session);
     // The agent finishes, well past the linger window...
-    agents[0] = makeRecord({ id: "live", description: "the one", status: "completed", completedAt: Date.now() - 60_000 });
+    agents[0] = makeRecord({ id: "live", description: "the one", status: "completed", completedAt: Date.now() - 60_000, session });
     h.fleet.onAgentFinished("live");
-    expect(h.overlayClosed()).toBe(false);                          // overlay stays open
+    expect(h.renderedSession()).toBe(session);                     // still presented
     expect(h.render().some(l => l.includes("the one"))).toBe(true); // and stays listed while viewed
   });
 

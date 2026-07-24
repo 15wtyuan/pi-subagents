@@ -49,7 +49,6 @@ import {
 } from "./ui/agent-widget.js";
 import { FleetList, type FleetUICtx } from "./ui/fleet-list.js";
 import { showSchedulesMenu } from "./ui/schedule-menu.js";
-import { openSessionView } from "./ui/session-view.js";
 import { addUsage, getLifetimeTotal, getSessionContextPercent, type LifetimeUsage } from "./usage.js";
 
 // ---- Shared helpers ----
@@ -589,6 +588,10 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_before_switch", () => {
+    // A real main-session switch (/new, /resume, /fork) resets pi's rendered
+    // session automatically; reconcile our own presentation state so a
+    // pending-close agent isn't stranded and viewing state is cleared.
+    fleet.onMainSessionSwitched();
     manager.clearCompleted(true);
     scheduler.stop();
   });
@@ -625,7 +628,7 @@ export default function (pi: ExtensionAPI) {
   function setWidgetMode(m: WidgetMode): void { widgetMode = m; widget.update(); }
 
   // Claude Code-style FleetView: navigable list of main + subagents below the editor.
-  const fleet = new FleetList(manager, agentActivity, () => currentCtx);
+  const fleet = new FleetList(manager, agentActivity);
   let fleetViewEnabled = true;
   function isFleetViewEnabled(): boolean { return fleetViewEnabled; }
   function setFleetViewEnabled(b: boolean): void { fleetViewEnabled = b; fleet.setEnabled(b); }
@@ -1850,24 +1853,23 @@ Terse command-style prompts produce shallow, generic work.
     if (idx < 0) return;
     const record = agents[idx];
 
-    await viewAgentConversation(ctx, record);
-    // Back-navigation: re-show the list
-    await showRunningAgents(ctx);
+    // Present the agent in the main TUI (reuses pi's render pipeline). This
+    // swaps the whole main view over to the subagent, so we do NOT re-show the
+    // menu afterward — the user is now looking at the subagent; the fleet bar
+    // switches back to main or to another agent.
+    viewAgentConversation(record);
   }
 
-  async function viewAgentConversation(ctx: ExtensionCommandContext, record: AgentRecord) {
+  function viewAgentConversation(record: AgentRecord) {
     if (!record.session) {
-      ctx.ui.notify(`Agent is ${record.status === "queued" ? "queued" : "expired"} — no session available.`, "info");
+      currentCtx?.ui.notify(
+        `Agent is ${record.status === "queued" ? "queued" : "expired"} — no session available.`,
+        "info",
+      );
       return;
     }
-
-    await openSessionView({
-      ui: ctx.ui,
-      manager,
-      agentActivity,
-      record,
-      getCtx: () => currentCtx,
-    });
+    // Route through FleetList so presentedId / viewing state stay in sync.
+    fleet.presentAgent(record);
   }
 
   async function showAgentDetail(ctx: ExtensionCommandContext, name: string) {
