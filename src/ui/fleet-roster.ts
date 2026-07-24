@@ -108,7 +108,7 @@ export function renderFleetBar(opts: FleetBarOptions): string[] {
 }
 
 function bullet(rosterIndex: number, sel: number, theme: Theme): string {
-  return rosterIndex === sel ? theme.fg("accent", "⏺") : theme.fg("dim", "◯");
+  return rosterIndex === sel ? theme.fg("accent", "●") : theme.fg("dim", "○");
 }
 
 function renderAgentRow(

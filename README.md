@@ -118,13 +118,13 @@ While subagents are running, a Claude Code-style navigable list renders **below*
 ```
   esc to interrupt · ← for agents · ↓ to manage
 
-  ⏺ main
-  ◯ general-purpose  Sleep then report 1                                11s · ↓ 13.1k tokens
-  ◯ general-purpose  Sleep then report 2                                11s · ↓ 13.1k tokens
+  ● main
+  ○ general-purpose  Sleep then report 1                                11s · ↓ 13.1k tokens
+  ○ general-purpose  Sleep then report 2                                11s · ↓ 13.1k tokens
                                                                                    ↓ 3 more
 ```
 
-The list is ordered earliest-launched first, and shows every subagent — running, queued, or ended — until it is closed. At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list; the selected row is marked `⏺`, the rest `◯`. `↑`/`↓` move the selection, `Enter` opens the selected agent's **SessionView**, and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the normal view. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty. Disable it entirely via `/agents → Settings → Fleet view`.
+The list is ordered earliest-launched first, and shows every subagent — running, queued, or ended — until it is closed. At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list; the selected row is marked `●`, the rest `○`. `↑`/`↓` move the selection, `Enter` opens the selected agent's **SessionView**, and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the normal view. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty. Disable it entirely via `/agents → Settings → Fleet view`.
 
 **SessionView** is a full-screen overlay built on pi's native chat components. The selected agent's live transcript renders with pi's own message components, and a real editor sits at the bottom — so you can **chat with the subagent directly**: type a message and send it, and it is delivered as a user turn (same mechanism as the `steer_subagent` tool), with the reply streaming into the transcript you're watching. An embedded fleet bar at the bottom switches between `main` and every open subagent without leaving the view. `Esc` interrupts the running turn.
 
@@ -267,6 +267,7 @@ A few rules the examples don't make obvious:
 - `extensions:` is the sole loading authority. `ext:foo` in `tools:` narrows what surfaces; it can't load `foo` on its own. Mismatches fire `extension-error:…` warnings.
 - Any `ext:` entry flips extension tools to an explicit allowlist — unnamed extensions still load (handlers fire) but expose no tools. So `tools: "*, ext:mcp/search"` exposes only `search` from `mcp`, nothing from any other extension.
 - Extension names match case-insensitively (`[Mcp]` = `[mcp]`); tool names in `ext:foo/bar` stay case-sensitive.
+- Extensions that register tools **lazily** work too. MCP-backed extensions typically can't enumerate their tools until their servers connect, so they register from `session_start` or `before_agent_start` rather than at load. Subagent scoping is re-derived as tools appear, so these surface normally — including under `ext:` selectors, which keep narrowing correctly no matter when a tool shows up.
 - An installed **package** extension matches by its package short name (`@scope/pi-subagents` → `[pi-subagents]`), in addition to its path-derived name (a package whose entry is `src/index.ts` also answers to `[src]`). Prefer the package name — the path-derived one is incidental.
 - Plain `tools:` typos fail loudly: `tools: reed, grep` fires `tools-error:…` instead of silently producing an under-tooled agent.
 - `exclude_extensions:` wins over `extensions:` and over `ext:` selectors — an excluded extension never loads and a `tools: ext:` entry can't pull it back. Plain names only (no paths, no `*`); a name matching nothing fires an `extension-error:…` warning.
@@ -302,6 +303,8 @@ Check status and retrieve results from a background agent.
 | `agent_id` | string | yes | Agent id or name to check |
 | `wait` | boolean | no | Wait for completion |
 | `verbose` | boolean | no | Include full conversation log |
+
+Cancelling a `wait: true` call (for example, with `Esc`) stops only the wait. The background agent keeps running, and its completion notification still arrives normally.
 
 ### `steer_subagent`
 
@@ -558,7 +561,9 @@ memory: project   # project | local | user
 |-------|----------|----------|
 | `project` | `.pi/agent-memory/<name>/` | Shared across the team (committed) |
 | `local` | `.pi/agent-memory-local/<name>/` | Machine-specific (gitignored) |
-| `user` | `~/.pi/agent-memory/<name>/` | Global personal memory |
+| `user` | `<agentDir>/agent-memory/<name>/` (default `~/.pi/agent/agent-memory/`, honors `PI_CODING_AGENT_DIR`) | Global personal memory |
+
+The `user` scope previously hardcoded `~/.pi/agent-memory/`. If that legacy directory exists for an agent and the new location doesn't, it keeps being used — existing memories aren't orphaned.
 
 Memory uses a `MEMORY.md` index file and individual memory files with frontmatter. Agents with write tools get full read-write access. **Read-only agents** (no `write`/`edit` tools) automatically get read-only memory — they can consume memories written by other agents but cannot modify them. This prevents unintended tool escalation.
 
