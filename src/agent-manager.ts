@@ -646,20 +646,15 @@ export class AgentManager {
   }
 
   /**
-   * Auto-close after terminal state when `autoClose !== false` (the default).
-   * Non-viewed agents are left in the map for the cleanup sweeper to remove
-   * after CLEANUP_DELAY_MS (so get_subagent_result still works in the window
-   * between completion notification and cleanup — matching pre-close-lifecycle
-   * behavior). A viewed agent can't be pulled out from under the SessionView,
-   * so it becomes pending-close instead (finalized when the view leaves).
+   * Hook after an agent reaches terminal state when `autoClose !== false`.
+   * Auto-close records linger in the map until the sweeper reaps them after
+   * CLEANUP_DELAY_MS (so get_subagent_result / resume still work). Explicit
+   * close_subagent is the only path that sets `closing` immediately.
    */
   private maybeAutoClose(record: AgentRecord): void {
     if (record.autoClose === false) return; // kept alive until explicit close_subagent
     if (record.closing) return;             // already pending-close (explicit close racing completion)
-    if (this.viewingAgentId === record.id) {
-      record.closing = true;                // SessionView is showing it — finalize on view exit
-    }
-    // Non-viewed: nothing to do here — cleanupAutoClosed() reaps it after the linger window.
+    // No immediate action — cleanupAutoClosed() reaps after the linger window.
   }
 
   /** Periodic sweeper: remove auto-closing records past their linger window. */
@@ -668,11 +663,11 @@ export class AgentManager {
     for (const [id, record] of this.agents) {
       if (record.autoClose === false) continue;          // kept alive explicitly
       if (record.closing) continue;                      // pending-close — confirmClose finalizes
+      if (this.viewingAgentId === id) continue;          // never dispose under the live TUI
       if (record.status === "running" || record.status === "queued") continue;
       if ((record.completedAt ?? 0) >= cutoff) continue; // still within the linger window
-      try { record.session?.dispose?.(); } catch { /* ignore */ }
-      record.session = undefined;
-      this.agents.delete(id);
+      // Same dispose + onClose path as explicit close (restoreIfPresenting, events).
+      this.finalizeClose(record, false);
     }
   }
 

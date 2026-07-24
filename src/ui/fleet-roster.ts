@@ -24,7 +24,7 @@ export function agentRecords(manager: AgentManager): AgentRecord[] {
   return manager
     .listAgents()
     .filter(a => a.session)
-    .sort((a, b) => a.startedAt - b.startedAt);
+    .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
 }
 
 export function buildRoster(manager: AgentManager): FleetEntry[] {
@@ -89,22 +89,44 @@ export function renderFleetBar(opts: FleetBarOptions): string[] {
   const hint = opts.hint ?? (active
     ? "↑↓ select · enter switch · esc back"
     : "esc interrupt · ←/↓ agents");
-  const lines: string[] = [];
-  lines.push(truncateToWidth("  " + theme.fg("dim", hint), width));
-  lines.push("");
-  lines.push(truncateToWidth(`  ${bullet(0, sel, theme)} main`, width));
+  const content: string[] = [];
+  content.push(truncateToWidth("  " + theme.fg("dim", hint), width));
+  content.push("");
+  content.push(truncateToWidth(`  ${bullet(0, sel, theme)} main`, width));
 
   const visible = Math.min(MAX_AGENT_ROWS, agents.length);
   const selAgent = Math.max(0, sel - 1);
   const start = selAgent < visible ? 0 : selAgent - visible + 1;
   const hiddenBelow = agents.length - (start + visible);
 
-  if (start > 0) lines.push(rightAlign("", theme.fg("dim", `↑ ${start} more`), width));
+  if (start > 0) content.push(rightAlign("", theme.fg("dim", `↑ ${start} more`), width));
   for (let a = start; a < start + visible; a++) {
-    lines.push(renderAgentRow(a + 1, sel, agents[a].record, width, theme, activityById));
+    content.push(renderAgentRow(a + 1, sel, agents[a].record, width, theme, activityById));
   }
-  if (hiddenBelow > 0) lines.push(rightAlign("", theme.fg("dim", `↓ ${hiddenBelow} more`), width));
-  return lines;
+  if (hiddenBelow > 0) content.push(rightAlign("", theme.fg("dim", `↓ ${hiddenBelow} more`), width));
+
+  // Total agent count when multiple are present.
+  if (agents.length > 1) {
+    const shown = Math.min(MAX_AGENT_ROWS, agents.length);
+    content.push(truncateToWidth("  " + theme.fg("dim", `${agents.length} agents (${shown} shown)`), width));
+  }
+
+  if (!active) return content;
+
+  // Active nav: wrap the block in a border so the focus region is unmistakable.
+  const w = Math.max(4, width);
+  const innerW = Math.max(1, w - 4);
+  const framed: string[] = [];
+  framed.push(theme.fg("dim", "┌" + "─".repeat(w - 2) + "┐"));
+  for (const line of content) {
+    const inner = truncateToWidth(line, innerW);
+    // Pad to innerW so the right border stays at a fixed column regardless of content length.
+    const padded = inner + " ".repeat(Math.max(0, innerW - visibleWidth(inner)));
+    // Same dim theme as top/bottom — bare unicode bars render white/default fg.
+    framed.push(theme.fg("dim", "│ ") + padded + theme.fg("dim", " │"));
+  }
+  framed.push(theme.fg("dim", "└" + "─".repeat(w - 2) + "┘"));
+  return framed;
 }
 
 function bullet(rosterIndex: number, sel: number, theme: Theme): string {

@@ -70,7 +70,7 @@ describe("AgentManager — auto_close", () => {
     expect(manager.getRecord(id)).toBeDefined();
   });
 
-  it("autoClose default: a viewed agent becomes pending-close at completion and survives the sweeper until the view leaves", async () => {
+  it("autoClose default: a viewed agent is NOT swept while still open — only after the view leaves", async () => {
     manager = new AgentManager();
     resolvedRun();
     const id = manager.spawn(mockPi, mockCtx, "general-purpose", "t", {
@@ -81,17 +81,17 @@ describe("AgentManager — auto_close", () => {
     manager.setViewingAgent(id);
     await manager.getRecord(id)!.promise;
 
-    // Completion fires maybeAutoClose → because the agent is being viewed,
-    // it becomes pending-close (closing=true) instead of being left for the sweeper.
-    expect(manager.getRecord(id)!.closing).toBe(true);
-
-    // The sweeper must not reap a pending-close record.
-    vi.advanceTimersByTime(30 * 60_000);
+    // Completion does not mark closing — it lingers like any auto_close agent.
+    expect(manager.getRecord(id)!.closing).toBeFalsy();
     expect(manager.getRecord(id)).toBeDefined();
 
-    // View leaves → confirmClose finalizes.
+    // Past the linger window while STILL viewing: sweeper must NOT dispose under the TUI.
+    vi.advanceTimersByTime(12 * 60_000);
+    expect(manager.getRecord(id)).toBeDefined();
+
+    // User leaves the view — next sweep can finalize (linger already elapsed).
     manager.setViewingAgent(undefined);
-    expect(manager.confirmClose(id)).toBe(true);
+    vi.advanceTimersByTime(60_000); // one sweeper tick
     expect(manager.getRecord(id)).toBeUndefined();
   });
 });

@@ -41,11 +41,10 @@ export type FleetUICtx = {
   /**
    * Point the main TUI's render tree (transcript, footer, editor submit
    * routing, title) at `session`, or pass `undefined` to return to the running
-   * session. The running session keeps executing in the background — nothing is
-   * disposed. Provided at runtime by pi; declared structurally because the
-   * installed pi-coding-agent typings may predate it.
+   * session. Optional: missing on older pi until the setRenderedSession patch
+   * is applied / merged (present then notifies and no-ops).
    */
-  setRenderedSession(session: AgentSession | undefined): Promise<void>;
+  setRenderedSession?(session: AgentSession | undefined): Promise<void>;
 };
 
 export class FleetList {
@@ -62,6 +61,12 @@ export class FleetList {
   private selectedIndex = 0;
   /** Id of the agent currently presented in the main TUI (undefined = main session in front). */
   private presentedId: string | undefined;
+  /**
+   * Monotonic token for in-flight setRenderedSession calls. Catch/then handlers
+   * only apply side effects when the token still matches — prevents a stale
+   * failure from clearing a newer present/restore.
+   */
+  private presentGen = 0;
 
   constructor(
     private manager: AgentManager,
@@ -85,6 +90,8 @@ export class FleetList {
     this.widgetRegistered = false;
     this.tui = undefined;
     this.inputUnsub = ui.onTerminalInput(data => this.handleKey(data));
+    // Re-register if agents already exist (setUICtx may fire after the first spawn).
+    this.update();
   }
 
   /** Ensure the re-render timer is running (called when an agent spawns). */
@@ -118,6 +125,10 @@ export class FleetList {
   update(): void {
     if (!this.ui) return;
     const hasAgents = this.enabled && agentRecords(this.manager).length > 0;
+    // Spawn→onSessionCreated window: record is in the map but has no session yet,
+    // so agentRecords is empty. Keep the timer alive while any record exists so
+    // the first session handoff still triggers a refresh.
+    const hasPending = this.enabled && this.manager.listAgents().length > 0;
 
     if (!hasAgents) {
       if (this.widgetRegistered) {
@@ -125,15 +136,23 @@ export class FleetList {
         this.widgetRegistered = false;
         this.tui = undefined;
       }
-      if (this.timer) { clearInterval(this.timer); this.timer = undefined; }
-      this.active = false;
-      this.selectedIndex = 0;
+      if (!hasPending) {
+        if (this.timer) { clearInterval(this.timer); this.timer = undefined; }
+        this.active = false;
+        this.selectedIndex = 0;
+      } else {
+        this.ensureTimer(); // wait for sessions to attach
+      }
       return;
     }
 
     this.clampSelection();
     this.ensureTimer(); // keep stats ticking whenever the list is shown (e.g. after a re-enable)
 
+    // Register once; subsequent ticks/completions only requestRender().
+    // setWidget always dispose+remounts the component (pi interactive-mode),
+    // so re-calling it on every update thrashes the editor layout and garbles
+    // the prompt after subagents finish. Mirror agent-widget's pattern.
     if (!this.widgetRegistered) {
       this.ui.setWidget(FLEET_KEY, (tui, theme) => {
         this.tui = tui;
@@ -174,6 +193,13 @@ export class FleetList {
     // while getEditorText() still reads the detached — empty — editor. So when
     // anything but the editor owns the keyboard, stay out of its keys (#123).
     if (!this.editorHasFocus()) {
+      if (this.active) this.deactivate();
+      return undefined;
+    }
+
+    // Slash / autocomplete popup owns ↓ while open — don't steal keys for fleet.
+    // Uses Editor.isShowingAutocomplete() (public pi-tui API), not text heuristics.
+    if (this.editorIsShowingAutocomplete()) {
       if (this.active) this.deactivate();
       return undefined;
     }
@@ -239,6 +265,12 @@ export class FleetList {
     return focused == null || focused instanceof Editor;
   }
 
+  /** True when the prompt editor is showing an autocomplete / slash popup. */
+  private editorIsShowingAutocomplete(): boolean {
+    const focused = (this.tui as { focusedComponent?: unknown } | undefined)?.focusedComponent;
+    return focused instanceof Editor && focused.isShowingAutocomplete();
+  }
+
   /**
    * Cursor on the focused editor's last logical line — approximates pi's private
    * `isOnLastVisualLine()` via the public `getCursor()`/`getLines()` API. Used to
@@ -253,8 +285,8 @@ export class FleetList {
   }
 
   private deactivate(): void {
+    // Keep selectedIndex so the highlight stays on the agent the user just opened.
     this.active = false;
-    this.selectedIndex = 0;
     this.update();
   }
 
@@ -292,11 +324,19 @@ export class FleetList {
    */
   private presentTo(record: AgentRecord): void {
     if (!this.ui || !record.session) return;
+    const setRendered = this.ui.setRenderedSession?.bind(this.ui);
+    if (!setRendered) {
+      this.ui.notify("setRenderedSession is unavailable on this pi — update pi or apply the setRenderedSession patch.", "warning");
+      return;
+    }
     this.settleLeaving();
-    this.presentedId = record.id;
-    this.manager.setViewingAgent(record.id);
-    void this.ui.setRenderedSession(record.session).catch(() => {
-      // Present failed — roll back so we don't strand the view state.
+    const gen = ++this.presentGen;
+    const id = record.id;
+    this.presentedId = id;
+    this.manager.setViewingAgent(id);
+    void setRendered(record.session).catch(() => {
+      // Present failed — roll back only if we still own the presentation slot.
+      if (this.presentGen !== gen || this.presentedId !== id) return;
       this.presentedId = undefined;
       this.manager.setViewingAgent(undefined);
       this.update();
@@ -309,9 +349,16 @@ export class FleetList {
     if (!this.ui) return;
     if (this.presentedId === undefined) return; // already on main — nothing to reconcile
     this.settleLeaving();
-    void this.ui.setRenderedSession(undefined).catch(() => {});
+    const gen = ++this.presentGen;
     this.presentedId = undefined;
     this.manager.setViewingAgent(undefined);
+    const setRendered = this.ui.setRenderedSession?.bind(this.ui);
+    if (setRendered) {
+      void setRendered(undefined).catch(() => {
+        // Ignore stale restore failures — gen already advanced past this call.
+        void gen;
+      });
+    }
     this.update();
   }
 
@@ -336,6 +383,15 @@ export class FleetList {
       return;
     }
     this.presentTo(record);
+  }
+
+  /**
+   * If `id` is the agent currently presented, return the main TUI to the
+   * foreground. Called when a record is removed so the view never dangles on a
+   * disposed session.
+   */
+  restoreIfPresenting(id: string): void {
+    if (this.presentedId === id) this.restoreToMain();
   }
 
   /**

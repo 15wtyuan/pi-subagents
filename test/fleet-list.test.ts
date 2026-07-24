@@ -426,15 +426,17 @@ describe("FleetList presentation lifecycle", () => {
   it("switching from a closing agent to another finalizes the first's pending-close", () => {
     const sa = { id: "sess-a" } as any;
     const sb = { id: "sess-b" } as any;
+    // Pin startedAt so remaking the closing record doesn't reorder the roster
+    // (Date.now() default would put the updated `a` after `b`).
     const agents = [
-      makeRecord({ id: "a", description: "first", status: "running", session: sa }),
-      makeRecord({ id: "b", description: "second", status: "running", session: sb }),
+      makeRecord({ id: "a", description: "first", status: "running", session: sa, startedAt: 1000 }),
+      makeRecord({ id: "b", description: "second", status: "running", session: sb, startedAt: 2000 }),
     ];
     const h = harness(agents);
     h.press(DOWN); h.press(DOWN); h.press(ENTER); // present a (roster: main, a, b)
     expect(h.renderedSession()).toBe(sa);
     // a is closed while viewed → pending-close.
-    agents[0] = makeRecord({ id: "a", description: "first", status: "stopped", closing: true, session: sa });
+    agents[0] = makeRecord({ id: "a", description: "first", status: "stopped", closing: true, session: sa, startedAt: 1000 });
     // Switch to b.
     h.press(DOWN); h.press(DOWN); h.press(DOWN); h.press(ENTER); // nav to b, present it
     expect(h.manager.confirmClose).toHaveBeenCalledWith("a");
@@ -469,5 +471,29 @@ describe("FleetList presentation lifecycle", () => {
     const closing = makeRecord({ id: "c", description: "winding down", status: "stopped", closing: true });
     const line = harness([closing]).render(200).find(l => l.includes("winding down"))!;
     expect(line).toContain("closing");
+  });
+
+  it("notifies and no-ops present when setRenderedSession is missing (older pi)", () => {
+    const session = { id: "sess-x" } as any;
+    const agents = [makeRecord({ id: "x", description: "no api", session })];
+    const notify = vi.fn();
+    let inputHandler: ((data: string) => { consume?: boolean } | undefined) | undefined;
+    const manager = fakeManager(agents);
+    const ui: FleetUICtx = {
+      setWidget: () => {},
+      onTerminalInput: (h) => { inputHandler = h; return () => { inputHandler = undefined; }; },
+      getEditorText: () => "",
+      notify,
+      // deliberately omit setRenderedSession
+    };
+    const fleet = new FleetList(manager, new Map());
+    fleet.setUICtx(ui);
+    fleet.update();
+    inputHandler?.(DOWN); // activate
+    inputHandler?.(DOWN); // select agent
+    inputHandler?.(ENTER); // attempt present
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("setRenderedSession"), "warning");
+    // must not mark viewing — that would leave cleanup parking on a phantom presentation
+    expect(manager.setViewingAgent).not.toHaveBeenCalled();
   });
 });

@@ -494,6 +494,8 @@ export default function (pi: ExtensionAPI) {
     });
   }, (record, wasPending) => {
     // Close initiated: cancel any held completion nudge and drop from pending groups.
+    // If this agent was being viewed, return to main so the TUI doesn't dangle on a disposed session.
+    fleet.restoreIfPresenting(record.id);
     cancelNudge(record.id);
     groupJoin.removeAgent(record.id);
     agentActivity.delete(record.id);
@@ -974,12 +976,12 @@ Terse command-style prompts produce shallow, generic work.
       auto_close: Type.Optional(
         Type.Boolean({
           description:
-            "Set to false to keep the agent after it finishes — it stays listed in the fleet bar, viewable in SessionView, resumable, and steerable, until you close it with close_subagent. Default true: the agent is cleaned up automatically once its completion notification is delivered, so it won't appear in list_subagents or the fleet bar afterwards. Set false when you want to review the agent's transcript or resume it for follow-up work.",
+            "Set to false to keep the agent indefinitely after it finishes — it stays listed in the fleet bar and list_subagents, viewable, resumable (by ID or name), and steerable, until you close it with close_subagent. Default true: the agent is reaped automatically ~10 minutes after completing (you'll be notified), remaining viewable/resumable until then. Set false when you need to review the transcript or resume for follow-up work well after completion.",
         }),
       ),
       resume: Type.Optional(
         Type.String({
-          description: "Optional agent ID to resume from. Continues from previous context.",
+          description: "Optional agent ID or name to resume from. Continues from previous context — the agent remembers its prior run. Both ID and the returned Name work.",
         }),
       ),
       isolated: Type.Optional(
@@ -1277,6 +1279,12 @@ Terse command-style prompts produce shallow, generic work.
           if (rec?.outputFile) {
             rec.outputCleanup = streamToOutputFile(session, rec.outputFile, id, ctx.cwd);
           }
+          // Session just attached — this is the first moment agentRecords can
+          // see the agent. Refresh the fleet bar so it appears without waiting
+          // for a user keypress (↓ used to force-update after the fact).
+          widget.ensureTimer();
+          fleet.ensureTimer();
+          fleet.update();
         };
 
         try {
@@ -1342,7 +1350,7 @@ Terse command-style prompts produce shallow, generic work.
           (record?.outputFile ? `Output file: ${record.outputFile}\n` : "") +
           (isQueued ? `Position: queued (max ${manager.getMaxConcurrent()} concurrent)\n` : "") +
           `\nYou will be notified when this agent completes.\n` +
-          `Use get_subagent_result to retrieve full results, or steer_subagent to send it messages.\n` +
+          `Use get_subagent_result to retrieve full results, steer_subagent to send messages, or resume it (Agent with resume=<ID or Name>) for follow-up work. Both the ID and Name above identify this agent in list_subagents / steer_subagent / close_subagent / get_subagent_result.\n` +
           `Do not duplicate this agent's work.`,
           { ...detailBase, toolUses: 0, tokens: "", durationMs: 0, status: "background" as const, agentId: id },
         );
@@ -1478,7 +1486,7 @@ Terse command-style prompts produce shallow, generic work.
     promptSnippet: "Check status and retrieve results from a background agent",
     parameters: Type.Object({
       agent_id: Type.String({
-        description: "The agent ID to check.",
+        description: "The agent ID or name to check.",
       }),
       wait: Type.Optional(
         Type.Boolean({
@@ -1564,7 +1572,7 @@ Terse command-style prompts produce shallow, generic work.
     promptSnippet: "Send a steering message to redirect a running background agent",
     parameters: Type.Object({
       agent_id: Type.String({
-        description: "The agent ID to steer (must be currently running).",
+        description: "The agent ID or name to steer (must be currently running).",
       }),
       message: Type.String({
         description: "The steering message to send. This will appear as a user message in the agent's conversation.",
