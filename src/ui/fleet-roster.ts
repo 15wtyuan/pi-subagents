@@ -4,7 +4,7 @@
  * Used by both the below-editor FleetList (main TUI) and the fleet bar
  * embedded in SessionView. Roster: `main` first, then every alive agent
  * that has a session (running, queued-and-started, ended, closing),
- * earliest-launched first. Closed agents are removed from the manager and
+ * newest-launched first. Closed agents are removed from the manager and
  * therefore simply absent.
  */
 
@@ -19,12 +19,12 @@ export type FleetEntry = { kind: "main" } | { kind: "agent"; record: AgentRecord
 /** Max agent rows shown at once; extras collapse into "↑/↓ N more" indicators. */
 export const MAX_AGENT_ROWS = 5;
 
-/** Alive, viewable agents (have a session), earliest-launched first. */
+/** Alive, viewable agents (have a session), newest-launched first. */
 export function agentRecords(manager: AgentManager): AgentRecord[] {
   return manager
     .listAgents()
     .filter(a => a.session)
-    .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
+    .sort((a, b) => b.startedAt - a.startedAt || a.id.localeCompare(b.id));
 }
 
 export function buildRoster(manager: AgentManager): FleetEntry[] {

@@ -35,12 +35,12 @@ describe("fleet-roster", () => {
     expect(records.map((r) => r.id).sort()).toEqual(["e1", "r1"]);
   });
 
-  it("sorts by startedAt ascending and puts main first in the roster", () => {
+  it("sorts by startedAt descending (newest first) and puts main first in the roster", () => {
     const older = makeRecord({ id: "o", startedAt: 1000 });
     const newer = makeRecord({ id: "n", startedAt: 2000 });
     const roster = buildRoster(fakeManager([newer, older]));
     expect(roster[0].kind).toBe("main");
-    expect((roster[1] as any).record.id).toBe("o");
+    expect((roster[1] as any).record.id).toBe("n");
   });
 
   it("statusIcon maps states; closing adds a marker in rows", () => {

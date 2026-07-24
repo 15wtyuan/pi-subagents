@@ -308,16 +308,16 @@ describe("FleetList rendering", () => {
     expect(agentLine).toMatch(/\d+s · ↓/); // "<seconds>s · ↓ ..." (timing-agnostic)
   });
 
-  it("orders agents earliest-launched first (top)", () => {
+  it("orders agents newest-launched first (top)", () => {
     const agents = [
-      makeRecord({ id: "new", description: "newest", startedAt: 2000 }),
       makeRecord({ id: "old", description: "oldest", startedAt: 1000 }),
+      makeRecord({ id: "new", description: "newest", startedAt: 2000 }),
     ];
     const lines = harness(agents).render();
     const oldIdx = lines.findIndex(l => l.includes("oldest"));
     const newIdx = lines.findIndex(l => l.includes("newest"));
-    expect(oldIdx).toBeGreaterThanOrEqual(0);
-    expect(oldIdx).toBeLessThan(newIdx); // earliest sits above the later one
+    expect(newIdx).toBeGreaterThanOrEqual(0);
+    expect(newIdx).toBeLessThan(oldIdx); // newest sits above the earlier one
   });
 
   it("hides agents that have no session yet (pending)", () => {
@@ -426,17 +426,17 @@ describe("FleetList presentation lifecycle", () => {
   it("switching from a closing agent to another finalizes the first's pending-close", () => {
     const sa = { id: "sess-a" } as any;
     const sb = { id: "sess-b" } as any;
-    // Pin startedAt so remaking the closing record doesn't reorder the roster
-    // (Date.now() default would put the updated `a` after `b`).
+    // a is newest (startedAt 2000) so the roster is main, a, b (newest-first);
+    // pinning startedAt keeps `a` at index 1 when it is remade as closing below.
     const agents = [
-      makeRecord({ id: "a", description: "first", status: "running", session: sa, startedAt: 1000 }),
-      makeRecord({ id: "b", description: "second", status: "running", session: sb, startedAt: 2000 }),
+      makeRecord({ id: "a", description: "first", status: "running", session: sa, startedAt: 2000 }),
+      makeRecord({ id: "b", description: "second", status: "running", session: sb, startedAt: 1000 }),
     ];
     const h = harness(agents);
     h.press(DOWN); h.press(DOWN); h.press(ENTER); // present a (roster: main, a, b)
     expect(h.renderedSession()).toBe(sa);
     // a is closed while viewed → pending-close.
-    agents[0] = makeRecord({ id: "a", description: "first", status: "stopped", closing: true, session: sa, startedAt: 1000 });
+    agents[0] = makeRecord({ id: "a", description: "first", status: "stopped", closing: true, session: sa, startedAt: 2000 });
     // Switch to b.
     h.press(DOWN); h.press(DOWN); h.press(DOWN); h.press(ENTER); // nav to b, present it
     expect(h.manager.confirmClose).toHaveBeenCalledWith("a");
