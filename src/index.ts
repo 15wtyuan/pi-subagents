@@ -364,7 +364,7 @@ export default function (pi: ExtensionAPI) {
 
   // ---- Individual nudge helper (async join mode) ----
   function emitIndividualNudge(record: AgentRecord) {
-    if (record.resultConsumed) return;  // re-check at send time
+    if (record.notified) return;  // re-check at send time
 
     const notification = formatTaskNotification(record, 500);
     // On error, nudge the parent to resume instead of starting fresh.
@@ -394,7 +394,7 @@ export default function (pi: ExtensionAPI) {
       const groupKey = `group:${records.map(r => r.id).join(",")}`;
       scheduleNudge(groupKey, () => {
         // Re-check at send time
-        const unconsumed = records.filter(r => !r.resultConsumed);
+        const unconsumed = records.filter(r => !r.notified);
         if (unconsumed.length === 0) { widget.update(); return; }
 
         const notifications = unconsumed.map(r => formatTaskNotification(r, 300)).join('\n\n');
@@ -464,8 +464,8 @@ export default function (pi: ExtensionAPI) {
       startedAt: record.startedAt, completedAt: record.completedAt,
     });
 
-    // Skip notification if result was already consumed via get_subagent_result
-    if (record.resultConsumed) {
+    // Skip notification if result was already delivered to the parent LLM (fg tool_result, bg notify, or successful get).
+    if (record.notified) {
       agentActivity.delete(record.id);
       widget.markFinished(record.id);
       fleet.onAgentFinished(record.id);
@@ -727,7 +727,7 @@ export default function (pi: ExtensionAPI) {
         const record = manager.getRecord(id);
         if (!record) continue;
         record.groupId = groupId;
-        if (record.completedAt != null && !record.resultConsumed) {
+        if (record.completedAt != null && !record.notified) {
           groupJoin.onAgentComplete(record);
         }
       }
@@ -736,7 +736,7 @@ export default function (pi: ExtensionAPI) {
       // during the debounce window and had their notification deferred.
       for (const { id } of batchAgents) {
         const record = manager.getRecord(id);
-        if (record?.completedAt != null && !record.resultConsumed) {
+        if (record?.completedAt != null && !record.notified) {
           sendIndividualNudge(record);
         }
       }
@@ -1563,9 +1563,9 @@ Terse command-style prompts produce shallow, generic work.
         output += record.result?.trim() || "No output.";
       }
 
-      // Mark result as consumed — suppresses the completion notification
+      // Mark result as delivered — suppresses the completion notification
       if (record.status !== "running" && record.status !== "queued") {
-        record.resultConsumed = true;
+        record.notified = true;
         cancelNudge(record.id);
       }
 

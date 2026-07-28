@@ -104,8 +104,8 @@ export interface AgentRecord {
   promise?: Promise<string>;
   groupId?: string;
   joinMode?: JoinMode;
-  /** Set when result was already consumed via get_subagent_result — suppresses completion notification. */
-  resultConsumed?: boolean;
+  /** Set once the final result has been delivered to the parent LLM (fg tool_result, bg notify, or successful get). Suppresses further completion notifications. */
+  notified?: boolean;
   /** Steering messages queued before the session was ready. */
   pendingSteers?: string[];
   /** Worktree info if the agent is running in an isolated worktree. */

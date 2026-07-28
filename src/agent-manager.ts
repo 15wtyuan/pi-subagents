@@ -378,9 +378,9 @@ export class AgentManager {
         }
 
         // Fire onComplete for foreground agents too — lifecycle symmetry.
-        // Mark resultConsumed so the callback skips notifications (result returned inline).
+        // Mark notified so the callback skips notifications (result returned inline).
         if (!options.isBackground) {
-          record.resultConsumed = true;
+          record.notified = true;
           try { this.onComplete?.(record); } catch { /* ignore completion side-effect errors */ }
         } else {
           if (record.countedInBackground) {
@@ -421,9 +421,9 @@ export class AgentManager {
         }
 
         // Fire onComplete for foreground agents too — lifecycle symmetry.
-        // Mark resultConsumed so the callback skips notifications (result returned inline).
+        // Mark notified so the callback skips notifications (result returned inline).
         if (!options.isBackground) {
-          record.resultConsumed = true;
+          record.notified = true;
           this.onComplete?.(record);
         } else {
           if (record.countedInBackground) {
@@ -736,12 +736,12 @@ export class AgentManager {
    * Remove all completed/stopped/errored records immediately.
    * Called on session start/switch so tasks from a prior session don't persist.
    * Pass skipUnconsumed=true to preserve records the LLM hasn't read yet
-   * (resultConsumed=false).
+   * (notified=false).
    */
   clearCompleted(skipUnconsumed = false): void {
     for (const [id, record] of this.agents) {
       if (record.status === "running" || record.status === "queued") continue;
-      if (skipUnconsumed && !record.resultConsumed) continue;
+      if (skipUnconsumed && !record.notified) continue;
       this.removeRecord(id, record);
     }
   }

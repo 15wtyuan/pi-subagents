@@ -29,17 +29,17 @@ const resolvedRun = () =>
     steered: false,
   });
 
-describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)", () => {
+describe("AgentManager — Bug 1 race condition (notified vs onComplete)", () => {
   let manager: AgentManager;
 
   afterEach(() => {
     manager?.dispose();
   });
 
-  it("reproduces bug: onComplete fires with resultConsumed=false when set after await", async () => {
+  it("reproduces bug: onComplete fires with notified=false when set after await", async () => {
     let seenConsumed: boolean | undefined;
     manager = new AgentManager((r) => {
-      seenConsumed = r.resultConsumed;
+      seenConsumed = r.notified;
     });
     resolvedRun();
 
@@ -49,18 +49,18 @@ describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)",
     });
     const record = manager.getRecord(id)!;
 
-    // Simulate the buggy get_subagent_result: await THEN mark consumed
+    // Simulate the buggy get_subagent_result: await THEN mark notified
     await record.promise;
-    record.resultConsumed = true; // too late — onComplete already fired
+    record.notified = true; // too late — onComplete already fired
 
-    // onComplete saw resultConsumed as falsy (undefined) — would queue a notification (the bug)
+    // onComplete saw notified as falsy (undefined) — would queue a notification (the bug)
     expect(seenConsumed).toBeFalsy();
   });
 
-  it("fix: onComplete sees resultConsumed=true when pre-marked before await", async () => {
+  it("fix: onComplete sees notified=true when pre-marked before await", async () => {
     let seenConsumed: boolean | undefined;
     manager = new AgentManager((r) => {
-      seenConsumed = r.resultConsumed;
+      seenConsumed = r.notified;
     });
     resolvedRun();
 
@@ -71,13 +71,13 @@ describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)",
     const record = manager.getRecord(id)!;
 
     // The fix: pre-mark BEFORE awaiting
-    record.resultConsumed = true;
+    record.notified = true;
     await record.promise;
 
     expect(seenConsumed).toBe(true);
   });
 
-  it("normal case: onComplete fires with resultConsumed falsy when no explicit polling", async () => {
+  it("normal case: onComplete fires with notified falsy when no explicit polling", async () => {
     let completedRecord: AgentRecord | undefined;
     manager = new AgentManager((r) => {
       completedRecord = r;
@@ -91,7 +91,7 @@ describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)",
     await manager.getRecord(id)!.promise;
 
     expect(completedRecord).toBeDefined();
-    expect(completedRecord!.resultConsumed).toBeFalsy();
+    expect(completedRecord!.notified).toBeFalsy();
   });
 
   it("onComplete IS called for foreground agents (lifecycle symmetry)", async () => {
@@ -107,8 +107,8 @@ describe("AgentManager — Bug 1 race condition (resultConsumed vs onComplete)",
 
     expect(completedRecord).toBeDefined();
     expect(completedRecord!.status).toBe("completed");
-    // resultConsumed is set by spawnAndWait so onComplete skips notifications
-    expect(completedRecord!.resultConsumed).toBe(true);
+    // notified is set by spawnAndWait so onComplete skips notifications
+    expect(completedRecord!.notified).toBe(true);
     expect(record).toBe(completedRecord);
   });
 });
@@ -161,7 +161,7 @@ describe("AgentManager — spawnAndWait onSpawned + foreground output file wirin
     expect(spawnedId).toBe(id);
   });
 
-  it("onComplete fires on the error path with resultConsumed=true", async () => {
+  it("onComplete fires on the error path with notified=true", async () => {
     // The .then path is covered by the lifecycle-symmetry test above; this guards
     // the .catch path which lacks try/catch around onComplete (a known asymmetry).
     let completedRecord: AgentRecord | undefined;
@@ -174,7 +174,7 @@ describe("AgentManager — spawnAndWait onSpawned + foreground output file wirin
 
     expect(completedRecord).toBeDefined();
     expect(completedRecord!.status).toBe("error");
-    expect(completedRecord!.resultConsumed).toBe(true);
+    expect(completedRecord!.notified).toBe(true);
     expect(record).toBe(completedRecord);
   });
 });
@@ -294,7 +294,7 @@ describe("AgentManager — Bug 3 clearCompleted", () => {
     expect(manager.getRecord(id)).toBeUndefined();
   });
 
-  it("clearCompleted(true) preserves completed records with resultConsumed=false", async () => {
+  it("clearCompleted(true) preserves completed records with notified=false", async () => {
     manager = new AgentManager();
     resolvedRun();
 
@@ -304,13 +304,13 @@ describe("AgentManager — Bug 3 clearCompleted", () => {
     });
     await manager.getRecord(id)!.promise;
     expect(manager.getRecord(id)!.status).toBe("completed");
-    expect(manager.getRecord(id)!.resultConsumed).toBeFalsy();
+    expect(manager.getRecord(id)!.notified).toBeFalsy();
 
     manager.clearCompleted(true);
     expect(manager.getRecord(id)).toBeDefined();
   });
 
-  it("clearCompleted(true) removes completed records with resultConsumed=true", async () => {
+  it("clearCompleted(true) removes completed records with notified=true", async () => {
     manager = new AgentManager();
     resolvedRun();
 
@@ -320,13 +320,13 @@ describe("AgentManager — Bug 3 clearCompleted", () => {
     });
     const record = manager.getRecord(id)!;
     await record.promise;
-    record.resultConsumed = true;
+    record.notified = true;
 
     manager.clearCompleted(true);
     expect(manager.getRecord(id)).toBeUndefined();
   });
 
-  it("clearCompleted(true) still removes running=false queued=false records when resultConsumed=false for error status", async () => {
+  it("clearCompleted(true) still removes running=false queued=false records when notified=false for error status", async () => {
     manager = new AgentManager();
     vi.mocked(runAgent).mockRejectedValue(new Error("boom"));
 
@@ -336,7 +336,7 @@ describe("AgentManager — Bug 3 clearCompleted", () => {
     });
     await manager.getRecord(id)!.promise;
     expect(manager.getRecord(id)!.status).toBe("error");
-    expect(manager.getRecord(id)!.resultConsumed).toBeFalsy();
+    expect(manager.getRecord(id)!.notified).toBeFalsy();
 
     // Error records with unread results are also preserved — the LLM should
     // be able to read the error message via get_subagent_result before the

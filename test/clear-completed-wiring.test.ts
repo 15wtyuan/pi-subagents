@@ -3,7 +3,7 @@
  * REAL session lifecycle handlers + the REAL get_subagent_result tool.
  *
  * Bug: a background agent that has COMPLETED but whose result the LLM hasn't read
- * yet (resultConsumed=false) was wiped by clearCompleted() on session_start /
+ * yet (notified=false) was wiped by clearCompleted() on session_start /
  * session_before_switch, so the next get_subagent_result returned "Agent not
  * found". The fix makes both handlers call clearCompleted(true), preserving
  * unread records (they persist until explicitly closed).
@@ -82,7 +82,7 @@ const flush = async () => {
 };
 
 // Spawn a real background agent and drive it to status "completed" with
-// resultConsumed=false (only get_subagent_result sets that flag for background).
+// notified=false (only get_subagent_result sets that flag for background).
 async function spawnCompletedBackgroundAgent(tools: Map<string, any>, registry?: any): Promise<string> {
   vi.mocked(runAgent).mockResolvedValue({
     responseText: "THE-RESULT-PAYLOAD",
@@ -215,7 +215,7 @@ describe("issue #108: unread completed background agents survive session events"
     subagentsExtension(pi);
     const id = await spawnCompletedBackgroundAgent(tools);
 
-    // LLM reads the result → resultConsumed=true.
+    // LLM reads the result → notified=true.
     const first = await tools.get("get_subagent_result").execute("tc-read1", { agent_id: id }, undefined, undefined, ctx());
     expect(textOf(first)).toContain("THE-RESULT-PAYLOAD");
 
