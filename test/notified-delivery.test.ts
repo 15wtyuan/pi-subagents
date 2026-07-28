@@ -178,29 +178,29 @@ describe("notified delivery", () => {
   });
 
   it("successful get after complete suppresses later notify", async () => {
-    vi.mocked(runAgent).mockResolvedValue({
-      responseText: "THE-RESULT-PAYLOAD",
-      session: { dispose: vi.fn() } as any,
-      aborted: false,
-      steered: false,
-    });
     const { pi, tools, lifecycle } = makePi();
     subagentsExtension(pi);
+    const { resolve } = deferredRun();
 
     const id = await spawnBg(tools);
     await flush();
 
-    // Agent has completed; call get_subagent_result (no wait — already done).
+    // Resolve the run — completion fires and schedules the nudge via the
+    // 200ms hold.  get_subagent_result (no wait) must cancel it before the
+    // timer fires, exercising the cancelNudge-vs-hold race.
+    resolve();
+    await flush();
+
     const res = await tools.get("get_subagent_result").execute(
       "tc-get",
       { agent_id: id },
       undefined, undefined, ctx(),
     );
 
-    expect(textOf(res)).toContain("THE-RESULT-PAYLOAD");
+    expect(textOf(res)).toContain("FULL-RESULT");
 
-    // The completion nudge was scheduled during .then(); get_subagent_result
-    // must cancel it.  Wait long enough that any pending timer would fire.
+    // The completion nudge was scheduled after resolve(); get_subagent_result
+    // must have cancelled it.  Wait long enough that any pending timer would fire.
     await waitForTimers();
     expect(pi.sendMessage).not.toHaveBeenCalled();
 
