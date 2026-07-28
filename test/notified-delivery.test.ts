@@ -8,7 +8,8 @@
  * pulls the result (via wait or terminal read), the completion-notify path
  * must not also deliver it as a followUp turn.
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -326,12 +327,34 @@ describe("prompt copy", () => {
   });
 
   it("compact Agent description does not mention get_subagent_result", () => {
-    const src = readFileSync(join(__dirname, "..", "src", "index.ts"), "utf-8");
-    const m = src.match(/const compactAgentToolDescription = `([^`]+)`/s);
-    expect(m, "compactAgentToolDescription const not found in source").toBeTruthy();
-    const compact = m![1];
-    expect(compact).not.toMatch(/get_subagent_result/i);
-    expect(compact).toMatch(/notified when/i);
+    const tmpDir = mkdtempSync(join(tmpdir(), "pi-notified-compact-"));
+    const hermeticAgentDir = mkdtempSync(join(tmpdir(), "pi-notified-compact-agentdir-"));
+    const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+    const prevHome = process.env.HOME;
+    const prevCwd = process.cwd();
+    try {
+      process.env.PI_CODING_AGENT_DIR = hermeticAgentDir;
+      process.env.HOME = hermeticAgentDir;
+      mkdirSync(join(tmpDir, ".pi"), { recursive: true });
+      writeFileSync(join(tmpDir, ".pi", "subagents.json"), JSON.stringify({ toolDescriptionMode: "compact" }));
+      process.chdir(tmpDir);
+
+      const { pi, tools } = makePi();
+      subagentsExtension(pi);
+
+      const desc: string = tools.get("Agent").description;
+      expect(desc).not.toMatch(/get_subagent_result/i);
+      expect(desc).toMatch(/notified when it completes/i);
+      expect(desc).toMatch(/do NOT sleep, poll/i);
+    } finally {
+      process.chdir(prevCwd);
+      if (prevAgentDir == null) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+      if (prevHome == null) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      rmSync(tmpDir, { recursive: true, force: true });
+      rmSync(hermeticAgentDir, { recursive: true, force: true });
+    }
   });
 
   it("promptGuidelines do not mention get_subagent_result", () => {
@@ -341,6 +364,7 @@ describe("prompt copy", () => {
     const joined = (agent.promptGuidelines as string[]).join("\n");
     expect(joined).not.toMatch(/get_subagent_result/i);
     expect(joined).toMatch(/notified when it completes/i);
+    expect(joined).toMatch(/do NOT sleep, poll/i);
   });
 
   it("background spawn ack does not mention get_subagent_result", async () => {
