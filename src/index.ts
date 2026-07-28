@@ -341,13 +341,15 @@ export default function (pi: ExtensionAPI) {
   const agentActivity = new Map<string, AgentActivity>();
 
   // ---- Cancellable pending notifications ----
-  // Holds notifications briefly so get_subagent_result can cancel them
-  // before they reach pi.sendMessage (fire-and-forget).
+  // Notifications are held briefly so that a get_subagent_result call in the
+  // same turn can cancel them before they reach pi.sendMessage.
+  // The primary at-most-once mechanism is tryMarkNotified (CAS on record.notified);
+  // the hold defers emission past the promise-resolution microtask so that
+  // get_subagent_result's cancelNudge (fired from the await continuation) can
+  // clear the timer before it fires.
   const pendingNudges = new Map<string, ReturnType<typeof setTimeout>>();
   const NUDGE_HOLD_MS = 200;
-  // A queued result wait must observe completion before its held notification
-  // can fire, so successful waits can still suppress that redundant nudge.
-  const QUEUE_WAIT_POLL_MS = Math.floor(NUDGE_HOLD_MS / 4);
+  const QUEUE_WAIT_POLL_MS = 50;
 
   function scheduleNudge(key: string, send: () => void, delay = NUDGE_HOLD_MS) {
     cancelNudge(key);
@@ -1544,6 +1546,17 @@ Terse command-style prompts produce shallow, generic work.
         if (record.promise) await abortable(record.promise, signal);
       }
 
+      // Mark result as delivered IMMEDIATELY when the status is terminal —
+      // before building the output string.  This ensures cancelNudge fires in
+      // the same microtask chain as the promise resolution, cancelling the
+      // completion nudge timer before it can fire.  On abort (wait cancelled),
+      // the abortable call above throws before we reach here, so the completion
+      // path will still deliver exactly one notify via tryMarkNotified.
+      if (record.status !== "running" && record.status !== "queued") {
+        record.notified = true;
+        cancelNudge(record.id);
+      }
+
       const displayName = getDisplayName(record.type);
       const duration = formatDuration(record.startedAt, record.completedAt);
       const tokens = formatLifetimeTokens(record);
@@ -1565,12 +1578,6 @@ Terse command-style prompts produce shallow, generic work.
         output += `Error: ${record.error}${partialOutputSuffix(record)}${resumeOnErrorHint(record)}`;
       } else {
         output += record.result?.trim() || "No output.";
-      }
-
-      // Mark result as delivered — suppresses the completion notification
-      if (record.status !== "running" && record.status !== "queued") {
-        record.notified = true;
-        cancelNudge(record.id);
       }
 
       // Verbose: include full conversation

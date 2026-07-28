@@ -3,6 +3,10 @@
  * notifications carry the FULL result text with no truncation and no
  * "get_subagent_result" footer, and that tryMarkNotified CAS prevents
  * double-delivery.
+ *
+ * Task 3 adds tests proving at-most-once delivery: when get_subagent_result
+ * pulls the result (via wait or terminal read), the completion-notify path
+ * must not also deliver it as a followUp turn.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -44,6 +48,8 @@ function ctx() {
   } as any;
 }
 
+const textOf = (r: any): string => r.content[0].text;
+
 const flush = async () => {
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
@@ -53,6 +59,27 @@ const flush = async () => {
 async function waitForTimers(ms = 400) {
   await new Promise((r) => setTimeout(r, ms));
   await flush();
+}
+
+/** Create deferred runAgent mocks that block until manually resolved. */
+function deferredRun() {
+  let resolve!: (v: any) => void;
+  vi.mocked(runAgent).mockImplementation(
+    () => new Promise((r) => { resolve = r; }) as any,
+  );
+  return { resolve: () => resolve({ responseText: "FULL-RESULT", session: { dispose: vi.fn() } as any, aborted: false, steered: false }) };
+}
+
+/** Spawn a background agent and return its id. */
+async function spawnBg(tools: Map<string, any>) {
+  const r = await tools.get("Agent").execute(
+    "tc-spawn",
+    { prompt: "go", description: "d", subagent_type: "general-purpose", run_in_background: true },
+    undefined, undefined, ctx(),
+  );
+  const id = /Agent ID: (\S+)/.exec(textOf(r))?.[1];
+  expect(id, "spawn should surface agent id").toBeTruthy();
+  return id as string;
 }
 
 describe("notified delivery", () => {
@@ -113,6 +140,170 @@ describe("notified delivery", () => {
     expect(pi.sendMessage).toHaveBeenCalledTimes(1);
     const content = String(pi.sendMessage.mock.calls[0][0].content);
     expect(content).toContain("result");
+
+    await lifecycle.get("session_shutdown")?.();
+  });
+
+  // ---- Task 3: at-most-once delivery (pull-path marks notified, push-path loses CAS) ----
+
+  it("wait:true across completion suppresses notify (user-log regression)", async () => {
+    const { pi, tools, lifecycle } = makePi();
+    subagentsExtension(pi);
+    const { resolve } = deferredRun();
+
+    const id = await spawnBg(tools);
+
+    // Initiate a blocking get_subagent_result.  It will wait on the deferred
+    // runAgent promise.
+    const waitP = tools.get("get_subagent_result").execute(
+      "tc-wait",
+      { agent_id: id, wait: true },
+      undefined, undefined, ctx(),
+    );
+
+    // Resolve the run — this makes the completion callback fire, which must
+    // NOT send a followUp turn because get_subagent_result already claimed
+    // the delivery.
+    resolve();
+    await flush();
+
+    const text = textOf(await waitP);
+    expect(text).toContain("FULL-RESULT");
+
+    // Let any pending timers settle, then assert no notification was sent.
+    await waitForTimers();
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+
+    await lifecycle.get("session_shutdown")?.();
+  });
+
+  it("successful get after complete suppresses later notify", async () => {
+    vi.mocked(runAgent).mockResolvedValue({
+      responseText: "THE-RESULT-PAYLOAD",
+      session: { dispose: vi.fn() } as any,
+      aborted: false,
+      steered: false,
+    });
+    const { pi, tools, lifecycle } = makePi();
+    subagentsExtension(pi);
+
+    const id = await spawnBg(tools);
+    await flush();
+
+    // Agent has completed; call get_subagent_result (no wait — already done).
+    const res = await tools.get("get_subagent_result").execute(
+      "tc-get",
+      { agent_id: id },
+      undefined, undefined, ctx(),
+    );
+
+    expect(textOf(res)).toContain("THE-RESULT-PAYLOAD");
+
+    // The completion nudge was scheduled during .then(); get_subagent_result
+    // must cancel it.  Wait long enough that any pending timer would fire.
+    await waitForTimers();
+    expect(pi.sendMessage).not.toHaveBeenCalled();
+
+    await lifecycle.get("session_shutdown")?.();
+  });
+
+  it("aborted wait still allows exactly one notify", async () => {
+    const { pi, tools, lifecycle } = makePi();
+    subagentsExtension(pi);
+    const { resolve } = deferredRun();
+
+    const id = await spawnBg(tools);
+    const controller = new AbortController();
+
+    const waitOutcome = tools.get("get_subagent_result").execute(
+      "tc-wait-abort",
+      { agent_id: id, wait: true },
+      controller.signal, undefined, ctx(),
+    ).then(
+      () => "resolved",
+      (err: unknown) => err instanceof Error ? err.name : String(err),
+    );
+
+    controller.abort();
+    const outcome = await Promise.race([
+      waitOutcome,
+      new Promise<string>((r) => setTimeout(r, 100, "timed-out")),
+    ]);
+    expect(outcome).toBe("AbortError");
+
+    // Now resolve the run — the completion path should deliver the notify
+    // because the pull path aborted and did NOT mark notified.
+    resolve();
+    await flush();
+    await waitForTimers();
+
+    expect(pi.sendMessage).toHaveBeenCalledTimes(1);
+    const content = String(pi.sendMessage.mock.calls[0][0].content);
+    expect(content).toContain("FULL-RESULT");
+
+    // The result is still available via get_subagent_result (unconsumed).
+    const result = await tools.get("get_subagent_result").execute(
+      "tc-read-after",
+      { agent_id: id },
+      undefined, undefined, ctx(),
+    );
+    expect(textOf(result)).toContain("FULL-RESULT");
+
+    await lifecycle.get("session_shutdown")?.();
+  });
+
+  it("three bg agents, two pulled + one wait → zero duplicate notify", async () => {
+    const { pi, tools, lifecycle } = makePi();
+    subagentsExtension(pi);
+
+    // Three deferred runs — one for each agent.
+    const resolvers: Array<() => void> = [];
+    vi.mocked(runAgent).mockImplementation(
+      () => new Promise((r) => {
+        resolvers.push(() => r({
+          responseText: "PAYLOAD",
+          session: { dispose: vi.fn() } as any,
+          aborted: false,
+          steered: false,
+        }));
+      }) as any,
+    );
+
+    const id1 = await spawnBg(tools);
+    const id2 = await spawnBg(tools);
+    const id3 = await spawnBg(tools);
+
+    // Start wait:true on agent 3 — it blocks on the deferred promise.
+    const waitP = tools.get("get_subagent_result").execute(
+      "tc-wait-3",
+      { agent_id: id3, wait: true },
+      undefined, undefined, ctx(),
+    );
+
+    // Resolve all three runs.  The completion handlers fire synchronously
+    // inside each .then(), but get_subagent_result's await (for #3) wins the
+    // cancelNudge race because it cancels the nudge timer before it fires.
+    for (const r of resolvers) r();
+    await flush();
+
+    // Pull agents 1 & 2 (terminal reads) — each marks notified + cancels nudge.
+    const r1 = await tools.get("get_subagent_result").execute(
+      "tc-get-1", { agent_id: id1 }, undefined, undefined, ctx(),
+    );
+    const r2 = await tools.get("get_subagent_result").execute(
+      "tc-get-2", { agent_id: id2 }, undefined, undefined, ctx(),
+    );
+
+    // Wait on agent 3 should now have the result.
+    const r3 = textOf(await waitP);
+
+    expect(textOf(r1)).toContain("PAYLOAD");
+    expect(textOf(r2)).toContain("PAYLOAD");
+    expect(r3).toContain("PAYLOAD");
+
+    // Zero notifications — all were pulled via tool results.
+    await waitForTimers();
+    expect(pi.sendMessage).not.toHaveBeenCalled();
 
     await lifecycle.get("session_shutdown")?.();
   });
