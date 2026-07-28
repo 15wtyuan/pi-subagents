@@ -64,7 +64,7 @@ async function spawnBackground(tools: Map<string, any>): Promise<string> {
     undefined,
     ctx(),
   );
-  return /Agent ID: (\S+)/.exec(textOf(r))![1];
+  return /agentId: (\S+)/.exec(textOf(r))![1];
 }
 
 // Restore the global slot around every test.

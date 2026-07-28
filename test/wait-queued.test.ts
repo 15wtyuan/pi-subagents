@@ -83,8 +83,8 @@ async function spawnBackground(tools: Map<string, any>): Promise<{ id: string; q
     undefined,
     ctx(),
   );
-  const id = /Agent ID: (\S+)/.exec(textOf(r))![1];
-  return { id, queued: textOf(r).includes("queued in background") };
+  const id = /agentId: (\S+)/.exec(textOf(r))![1];
+  return { id, queued: textOf(r).includes("Position: queued") };
 }
 
 describe("get_subagent_result wait:true on a queued agent", () => {

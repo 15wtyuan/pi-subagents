@@ -97,7 +97,7 @@ async function spawnCompletedBackgroundAgent(tools: Map<string, any>, registry?:
     undefined,
     ctx(registry),
   );
-  const id = textOf(spawn).match(/Agent ID: (\S+)/)?.[1];
+  const id = textOf(spawn).match(/agentId: (\S+)/)?.[1];
   expect(id, "background spawn should surface an agent id").toBeTruthy();
   await flush();
   return id as string;

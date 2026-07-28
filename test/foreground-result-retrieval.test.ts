@@ -158,7 +158,7 @@ describe("issue #174: foreground agent that hits max_turns", () => {
     // `content` is the only thing serialized to the API. If the id isn't here,
     // the model cannot have obtained it — any id it passes is invented.
     expect(textOf(res)).not.toContain(id);
-    expect(textOf(res)).not.toMatch(/Agent ID:/);
+    expect(textOf(res)).not.toMatch(/agentId:/);
 
     // An invented id is correctly rejected — this is the reporter's error,
     // reproduced WITHOUT any record having been cleaned up.

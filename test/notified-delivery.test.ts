@@ -8,6 +8,8 @@
  * pulls the result (via wait or terminal read), the completion-notify path
  * must not also deliver it as a followUp turn.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/agent-runner.js", async () => {
@@ -77,7 +79,7 @@ async function spawnBg(tools: Map<string, any>) {
     { prompt: "go", description: "d", subagent_type: "general-purpose", run_in_background: true },
     undefined, undefined, ctx(),
   );
-  const id = /Agent ID: (\S+)/.exec(textOf(r))?.[1];
+  const id = /agentId: (\S+)/.exec(textOf(r))?.[1];
   expect(id, "spawn should surface agent id").toBeTruthy();
   return id as string;
 }
@@ -304,6 +306,62 @@ describe("notified delivery", () => {
     // Zero notifications — all were pulled via tool results.
     await waitForTimers();
     expect(pi.sendMessage).not.toHaveBeenCalled();
+
+    await lifecycle.get("session_shutdown")?.();
+  });
+});
+
+// ---- Task 4: CC-aligned Agent prompts and spawn ack (no get mentions) ----
+
+describe("prompt copy", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("full Agent description does not mention get_subagent_result", () => {
+    const { pi, tools } = makePi();
+    subagentsExtension(pi);
+    const desc: string = tools.get("Agent").description;
+    expect(desc).not.toMatch(/get_subagent_result/i);
+    expect(desc).toMatch(/notified when it completes/i);
+    expect(desc).toMatch(/do NOT sleep, poll/i);
+  });
+
+  it("compact Agent description does not mention get_subagent_result", () => {
+    const src = readFileSync(join(__dirname, "..", "src", "index.ts"), "utf-8");
+    const m = src.match(/const compactAgentToolDescription = `([^`]+)`/s);
+    expect(m, "compactAgentToolDescription const not found in source").toBeTruthy();
+    const compact = m![1];
+    expect(compact).not.toMatch(/get_subagent_result/i);
+    expect(compact).toMatch(/notified when/i);
+  });
+
+  it("promptGuidelines do not mention get_subagent_result", () => {
+    const { pi, tools } = makePi();
+    subagentsExtension(pi);
+    const agent = tools.get("Agent");
+    const joined = (agent.promptGuidelines as string[]).join("\n");
+    expect(joined).not.toMatch(/get_subagent_result/i);
+    expect(joined).toMatch(/notified when it completes/i);
+  });
+
+  it("background spawn ack does not mention get_subagent_result", async () => {
+    const { pi, tools, lifecycle } = makePi();
+    subagentsExtension(pi);
+
+    vi.mocked(runAgent).mockResolvedValue({
+      responseText: "result",
+      session: { dispose: vi.fn() } as any,
+      aborted: false,
+      steered: false,
+    });
+
+    const r = await tools.get("Agent").execute(
+      "tc-ack",
+      { prompt: "go", description: "test-agent", subagent_type: "general-purpose", run_in_background: true },
+      undefined, undefined, ctx(),
+    );
+    const text = textOf(r);
+    expect(text).toMatch(/notified automatically when it completes/i);
+    expect(text).not.toMatch(/get_subagent_result/i);
 
     await lifecycle.get("session_shutdown")?.();
   });

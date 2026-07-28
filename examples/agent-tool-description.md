@@ -15,12 +15,13 @@ If the target is already known, use a direct tool — `read` for a known path, `
 
 - Always include a short (3-5 word) description summarizing what the agent will do (shown in UI).
 - When you launch multiple agents for independent work, send them in a single message with multiple tool uses, with run_in_background: true on each, so they run concurrently. If the user specifies that they want agents run "in parallel", you MUST send a single message with multiple tool calls. Foreground calls run sequentially — only one executes at a time.
-- When the agent is done, it returns a single message back to you. The result is not visible to the user — to show the user, send a text message with a concise summary.
-- Trust but verify: an agent's summary describes what it intended to do, not necessarily what it did. When an agent writes or edits code, check the actual changes before reporting work as done.
-- Use run_in_background for work you don't need immediately. You will be notified when it completes — do NOT poll or sleep waiting for it. Continue with other work or respond to the user instead.
-- Foreground vs background: use foreground (default) when you need the agent's results before you can proceed. Use background when you have genuinely independent work to do in parallel.
-- resume (Agent with resume=<id or name>) continues a previous agent's work — including agents that already finished but weren't closed yet. It keeps the agent's full context (files read, findings), so prefer it over a fresh spawn for follow-ups or retries on the same task. For provider/API failures, resume with a different model to continue the existing context instead of respawning and spending tokens again. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so its prompt must be self-contained.
-- Use steer_subagent to send mid-run messages to a running background agent.
+- When the agent is done, it will return a single message back to you. The result returned by the agent is not visible to the user. To show the user the result, you should send a text message back to the user with a concise summary of the result.
+- Trust but verify: an agent's summary describes intent, not outcome. When an agent writes or edits code, check the actual changes before reporting work as done.
+- You can optionally run agents in the background using the run_in_background parameter. When an agent runs in the background, you will be automatically notified when it completes — do NOT sleep, poll, or proactively check on its progress. Continue with other work or respond to the user instead.
+- Foreground vs background: Use foreground (default) when you need the agent's results before you can proceed — e.g., research agents whose findings inform your next steps. Use background when you have genuinely independent work to do in parallel.
+- To continue a previously spawned agent, use Agent with resume=<id or name>, or steer_subagent while it is running. The agent resumes with its full context preserved.
+- A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so its prompt must be self-contained.
+- resume (Agent with resume=<id or name>) continues a previous agent's work — including agents that already finished but weren't closed yet. It keeps the agent's full context (files read, findings), so prefer it over a fresh spawn for follow-ups or retries on the same task. For provider/API failures, resume with a different model to continue the existing context instead of respawning and spending tokens again.
 - Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, etc.), since it is not aware of the user's intent.
 - If an agent's description says it should be used proactively, try to use it without the user having to ask for it first.
 - Use model to specify a different model (as "provider/modelId", or fuzzy e.g. "haiku", "sonnet").

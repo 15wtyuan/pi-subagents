@@ -130,7 +130,7 @@ describe("FleetView wiring (real extension lifecycle)", () => {
       undefined,
       ctxWith(uiCtx()),
     );
-    expect(textOf(spawn)).toMatch(/Agent ID:/);
+    expect(textOf(spawn)).toMatch(/agentId:/);
     await flush(); // completion → fleet.onAgentFinished → update → widget registers
 
     const fleetRegs = ui.setWidget.mock.calls.filter(c => c[0] === "fleet" && typeof c[1] === "function");

@@ -149,7 +149,7 @@ describe("status note reaches the parent through the real handlers", () => {
       { prompt: "go", description: "d", subagent_type: "general-purpose", run_in_background: true },
       undefined, undefined, ctx(),
     );
-    const id = textOf(spawn).match(/Agent ID: (\S+)/)?.[1];
+    const id = textOf(spawn).match(/agentId: (\S+)/)?.[1];
     expect(id, "background spawn should surface an agent id").toBeTruthy();
 
     // The user stops it — same path the viewer's stop key uses (manager.abort).
