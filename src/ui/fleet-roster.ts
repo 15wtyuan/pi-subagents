@@ -12,7 +12,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentRecord } from "../types.js";
 import { getLifetimeTotal } from "../usage.js";
-import { type AgentActivity, getDisplayName, type Theme } from "./agent-widget.js";
+import { type AgentActivity, getDisplayName, SPINNER, type Theme } from "./agent-widget.js";
 
 export type FleetEntry = { kind: "main" } | { kind: "agent"; record: AgentRecord };
 
@@ -31,10 +31,21 @@ export function buildRoster(manager: AgentManager): FleetEntry[] {
   return [{ kind: "main" }, ...agentRecords(manager).map(record => ({ kind: "agent" as const, record }))];
 }
 
-export function statusIcon(record: AgentRecord, theme: Theme): string {
+/**
+ * Status glyph for a roster row. Running agents use the shared braille spinner
+ * (same frames as the above-editor widget) so they stay distinct from the
+ * selection marker `●` / `○` that precedes them.
+ *
+ * `spinnerFrame` locks the animation phase when the caller ticks it; omitted,
+ * the frame is derived from wall clock so a single passive render still moves.
+ */
+export function statusIcon(record: AgentRecord, theme: Theme, spinnerFrame?: number): string {
   if (record.closing) return theme.fg("warning", "◍");
   switch (record.status) {
-    case "running": return theme.fg("accent", "●");
+    case "running": {
+      const frame = spinnerFrame ?? Math.floor(Date.now() / 80);
+      return theme.fg("accent", SPINNER[frame % SPINNER.length]);
+    }
     case "queued": return theme.fg("dim", "○");
     case "completed": return theme.fg("success", "✓");
     case "steered": return theme.fg("warning", "✓");
@@ -78,6 +89,8 @@ export interface FleetBarOptions {
   activityById: Map<string, AgentActivity>;
   /** Override the auto-generated hint line (shown by SessionView). */
   hint?: string;
+  /** Shared spinner phase for all running-agent status glyphs. */
+  spinnerFrame?: number;
 }
 
 /** Render the shared fleet bar rows (hint + main + windowed agent rows). */
@@ -85,6 +98,7 @@ export function renderFleetBar(opts: FleetBarOptions): string[] {
   const { roster, active, width, theme, activityById } = opts;
   const agents = roster.slice(1).filter((e): e is Extract<FleetEntry, { kind: "agent" }> => e.kind === "agent");
   const sel = Math.min(opts.selectedIndex, agents.length);
+  const spinnerFrame = opts.spinnerFrame ?? Math.floor(Date.now() / 80);
 
   const hint = opts.hint ?? (active
     ? "↑↓ select · enter switch · esc back"
@@ -101,7 +115,7 @@ export function renderFleetBar(opts: FleetBarOptions): string[] {
 
   if (start > 0) content.push(rightAlign("", theme.fg("dim", `↑ ${start} more`), width));
   for (let a = start; a < start + visible; a++) {
-    content.push(renderAgentRow(a + 1, sel, agents[a].record, width, theme, activityById));
+    content.push(renderAgentRow(a + 1, sel, agents[a].record, width, theme, activityById, spinnerFrame));
   }
   if (hiddenBelow > 0) content.push(rightAlign("", theme.fg("dim", `↓ ${hiddenBelow} more`), width));
 
@@ -140,10 +154,11 @@ function renderAgentRow(
   width: number,
   theme: Theme,
   activityById: Map<string, AgentActivity>,
+  spinnerFrame: number,
 ): string {
   const closingTag = record.closing ? theme.fg("warning", " · closing") : "";
   const left =
-    `  ${bullet(rosterIndex, sel, theme)} ${statusIcon(record, theme)} ${theme.fg("muted", record.name)}` +
+    `  ${bullet(rosterIndex, sel, theme)} ${statusIcon(record, theme, spinnerFrame)} ${theme.fg("muted", record.name)}` +
     `  ${record.description}${closingTag}  ${theme.fg("dim", `(${getDisplayName(record.type)})`)}`;
   const tokens = getLifetimeTotal(activityById.get(record.id)?.lifetimeUsage ?? record.lifetimeUsage);
   const elapsedMs = (record.completedAt ?? Date.now()) - record.startedAt;

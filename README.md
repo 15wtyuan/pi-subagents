@@ -116,15 +116,15 @@ The token field is annotated with two optional signals inside parens:
 While subagents are running, a Claude Code-style navigable list renders **below** the editor:
 
 ```
-  esc to interrupt · ← for agents · ↓ to manage
+  esc interrupt · ←/↓ agents
 
   ● main
-  ○ general-purpose  Sleep then report 1                                11s · ↓ 13.1k tokens
-  ○ general-purpose  Sleep then report 2                                11s · ↓ 13.1k tokens
+  ○ ⠹ brave-otter  Sleep then report 1  (general-purpose)               11s · ↓ 13.1k tokens
+  ○ ✓ calm-fox     Sleep then report 2  (general-purpose)               11s · ↓ 13.1k tokens
                                                                                    ↓ 3 more
 ```
 
-The list is ordered earliest-launched first, and shows every subagent — running, queued, or ended — until it is closed. At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list; the selected row is marked `●`, the rest `○`. `↑`/`↓` move the selection, `Enter` opens the selected agent **in the main TUI**, and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the main session. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty (or `↓` at the last line of a non-empty prompt, which yields to the list). Disable it entirely via `/agents → Settings → Fleet view`.
+The list is ordered newest-launched first, and shows every subagent — running, queued, or ended — until it is closed. At an **empty prompt**, press `↓` (or `←`) to move focus from the prompt into the list; the selected row is marked `●`, the rest `○`. Running agents animate a braille spinner (`⠋⠙⠹…`) as their status glyph so they stay distinct from the selection marker; completed/error/stopped use `✓`/`✗`/`■`. `↑`/`↓` move the selection, `Enter` opens the selected agent **in the main TUI**, and `Esc` (or `↑` above `main`) returns to the prompt. Selecting `main` returns to the main session. Typing anything at a non-empty prompt behaves normally — the list only captures arrow keys when the prompt is empty (or `↓` at the last line of a non-empty prompt, which yields to the list). Disable it entirely via `/agents → Settings → Fleet view`.
 
 **Viewing a subagent** points pi's *main* render pipeline — transcript, footer, prompt editor, and terminal title — at that subagent's live session, via pi's `ui.setRenderedSession(...)` extension API (**pi ≥ 0.82.0**). The subagent's conversation renders through the same components as the main session (streaming, tool calls, thinking, markdown all identical), and the prompt editor is the real one: **type and send to chat with the subagent directly** — a running agent is steered, an idle one continues its conversation. The subagent keeps running in the background. Select `main` (or another agent) in the fleet bar to switch; nothing is disposed. On pi < 0.82.0 the fleet bar still lists agents, but opening one has no effect.
 

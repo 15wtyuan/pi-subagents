@@ -25,7 +25,7 @@ export { formatFleetElapsed, formatFleetTokens } from "./fleet-roster.js";
 
 /** Widget key for the below-editor fleet list. */
 const FLEET_KEY = "fleet";
-/** Re-render cadence so elapsed/token stats tick while agents run. */
+/** Re-render cadence so elapsed/token stats and the running spinner tick. */
 const TICK_MS = 200;
 
 /** Minimal UI surface the FleetView needs from `ctx.ui` (structural subset). */
@@ -61,6 +61,8 @@ export class FleetList {
   private selectedIndex = 0;
   /** Id of the agent currently presented in the main TUI (undefined = main session in front). */
   private presentedId: string | undefined;
+  /** Shared braille-spinner phase for running-agent status glyphs. Advanced on the tick timer only. */
+  private spinnerFrame = 0;
   /**
    * Monotonic token for in-flight setRenderedSession calls. Catch/then handlers
    * only apply side effects when the token still matches — prevents a stale
@@ -96,7 +98,12 @@ export class FleetList {
 
   /** Ensure the re-render timer is running (called when an agent spawns). */
   ensureTimer(): void {
-    if (!this.timer) this.timer = setInterval(() => this.update(), TICK_MS);
+    if (!this.timer) {
+      this.timer = setInterval(() => {
+        this.spinnerFrame++;
+        this.update();
+      }, TICK_MS);
+    }
   }
 
   /**
@@ -417,6 +424,7 @@ export class FleetList {
       width,
       theme,
       activityById: this.agentActivity,
+      spinnerFrame: this.spinnerFrame,
     });
   }
 }

@@ -301,7 +301,9 @@ describe("FleetList rendering", () => {
     expect(lines.find(l => l.includes("main"))).toContain("●"); // main selected by default
     const agentLine = lines.find(l => l.includes("Sleep then report 1"))!;
     expect(agentLine).toContain("○"); // unselected row marker
-    expect(agentLine).toContain("●"); // running status icon
+    // Running status is a braille spinner glyph, not the selection bullet `●`.
+    expect(agentLine).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/);
+    expect(agentLine).not.toMatch(/○ ●/); // no selected-style bullet as status
     expect(agentLine).toContain("mock-otter"); // agent name
     expect(agentLine).toContain(getDisplayName("general-purpose"));
     expect(agentLine).toContain("↓ 13.1k tokens");

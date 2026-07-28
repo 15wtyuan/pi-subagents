@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentManager } from "../src/agent-manager.js";
 import type { AgentRecord } from "../src/types.js";
+import { SPINNER } from "../src/ui/agent-widget.js";
 import { agentRecords, buildRoster, renderFleetBar, statusIcon } from "../src/ui/fleet-roster.js";
 
 const theme = { fg: (c: string, s: string) => `<${c}>${s}</${c}>`, bold: (s: string) => `*${s}*` };
@@ -45,7 +46,10 @@ describe("fleet-roster", () => {
 
   it("statusIcon maps states; closing adds a marker in rows", () => {
     const running = makeRecord({ status: "running" });
-    expect(statusIcon(running, theme)).toContain("●");
+    // Running uses the shared braille spinner so it stays distinct from selection `●`.
+    expect(statusIcon(running, theme, 0)).toContain(SPINNER[0]);
+    expect(statusIcon(running, theme, 3)).toContain(SPINNER[3]);
+    expect(statusIcon(running, theme, 0)).not.toContain("●");
     expect(statusIcon(makeRecord({ status: "completed" }), theme)).toContain("✓");
     expect(statusIcon(makeRecord({ status: "error" }), theme)).toContain("✗");
     const bar = renderFleetBar({
