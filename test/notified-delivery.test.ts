@@ -366,3 +366,34 @@ describe("prompt copy", () => {
     await lifecycle.get("session_shutdown")?.();
   });
 });
+
+// ---- Task 5: De-rank get_subagent_result tool metadata ----
+
+describe("de-ranked get_subagent_result", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("get_subagent_result tool description is de-ranked (DEPRECATED / prefer notification)", () => {
+    const { pi, tools } = makePi();
+    subagentsExtension(pi);
+    const desc: string = tools.get("get_subagent_result").description;
+    expect(desc).toMatch(/DEPRECATED|prefer/i);
+    expect(desc).not.toMatch(/Use the agent ID returned by Agent with run_in_background/i);
+  });
+
+  it("get_subagent_result promptSnippet does not coach pull as primary", () => {
+    const { pi, tools } = makePi();
+    subagentsExtension(pi);
+    const tool = tools.get("get_subagent_result");
+    const snippet: string = tool.promptSnippet;
+    expect(snippet).toMatch(/prefer completion notification/i);
+    expect(snippet).not.toMatch(/retrieve results from a background agent/i);
+  });
+
+  it("close_subagent description does not mention get_subagent_result", () => {
+    const { pi, tools } = makePi();
+    subagentsExtension(pi);
+    const desc: string = tools.get("close_subagent").description;
+    expect(desc).not.toMatch(/get_subagent_result/i);
+    expect(desc).toMatch(/have the agent's result/i);
+  });
+});

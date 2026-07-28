@@ -1508,15 +1508,16 @@ Terse command-style prompts produce shallow, generic work.
     name: SUBAGENT_TOOL_NAMES.GET_RESULT,
     label: "Get Agent Result",
     description:
-      "Check status and retrieve results from a background agent. Use the agent ID returned by Agent with run_in_background.",
-    promptSnippet: "Check status and retrieve results from a background agent",
+      "DEPRECATED for normal orchestration. Prefer the automatic completion notification for background agents. " +
+      "Optional: inspect status, re-read a finished agent's final text, or pass verbose for the conversation transcript.",
+    promptSnippet: "Optional agent status/transcript (prefer completion notifications)",
     parameters: Type.Object({
       agent_id: Type.String({
         description: "The agent ID or name to check.",
       }),
       wait: Type.Optional(
         Type.Boolean({
-          description: "If true, wait for the agent to complete before returning. Default: false.",
+          description: "Block until the agent completes. Prefer letting the completion notification arrive instead.",
         }),
       ),
       verbose: Type.Optional(
@@ -1686,7 +1687,7 @@ Terse command-style prompts produce shallow, generic work.
       "Permanently close subagents by name or id (batch). Closing frees the session: a closed agent " +
       "can no longer be resumed, steered, or queried. Running agents are aborted first. An agent the " +
       "user is currently viewing enters pending-close and finalizes when they leave its view. " +
-      "Make sure you have consumed the agent's result (get_subagent_result) before closing it.",
+      "Make sure you have the agent's result (via its completion notification) before closing it.",
     promptSnippet: "Permanently close subagents",
     parameters: Type.Object({
       agent_ids: Type.Array(Type.String(), {
