@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/8685261b-9338-4fea-8dfe-1c590d5df543
 
 ## Features
 
-- **Claude Code look & feel** — same tool names, calling conventions, and UI patterns (`Agent`, `get_subagent_result`, `steer_subagent`) — feels native
+- **Claude Code look & feel** — same tool names, calling conventions, and UI patterns (`Agent`, `steer_subagent`, `resume`) — feels native. Background results follow Claude Code's single-channel delivery: completion automatically pushes a `<task-notification>` with the full result; the parent does not poll
 - **Parallel background agents** — spawn multiple agents that run concurrently with automatic queuing (configurable concurrency limit, default 4) and smart group join (consolidated notifications)
 - **Live widget UI** — persistent above-editor widget with animated spinners, live tool activity, token counts, and colored status icons. Configurable via `/agents → Settings → Widget`: `all` (every agent), `background` (default — hides foreground runs, which already render inline as the `Agent` tool result), or `off`
 - **FleetView** — Claude Code-style navigable list of `main` + every subagent rendered below the editor (earliest-launched first). Press `↓` (or `←`) at an empty prompt to jump in, `↑`/`↓` to move the selection, `Enter` to view the selected agent in the main TUI, `Esc` to return. Ended agents stay listed until closed. Toggle via `/agents → Settings → Fleet view`
@@ -297,7 +297,7 @@ Launch a sub-agent.
 
 ### `get_subagent_result`
 
-Check status and retrieve results from a background agent.
+Check status and retrieve verbose transcripts from a background agent. Deprecated as the primary result path: background agents now deliver their **full** result automatically in a `<task-notification>` on completion — do not poll. Use `get_subagent_result` only when you need the agent's status while it's still running, or a verbose transcript after completion.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -322,7 +322,7 @@ List all alive (non-closed) subagents — name, id, type, status, and stats — 
 
 ### `close_subagent`
 
-Permanently close subagents by name or id (batch). Closing frees the session: a closed agent can no longer be resumed, steered, or queried. Running agents are aborted first; an agent the user is currently viewing in SessionView enters *pending-close* and finalizes when they leave its view. Consume an agent's result with `get_subagent_result` before closing it — the result is gone afterward.
+Permanently close subagents by name or id (batch). Closing frees the session: a closed agent can no longer be resumed, steered, or queried. Running agents are aborted first; an agent the user is currently viewing in SessionView enters *pending-close* and finalizes when they leave its view. Results arrive automatically via completion notification — `get_subagent_result` is not needed before closing.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
