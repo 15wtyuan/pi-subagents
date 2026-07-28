@@ -69,6 +69,11 @@ interface SpawnArgs {
   options: SpawnOptions;
 }
 
+interface ResumeOptions {
+  /** Per-resume turn limit. Omitted retains the session's normal unlimited resume behavior. */
+  maxTurns?: number;
+}
+
 interface SpawnOptions {
   description: string;
   model?: Model<any>;
@@ -502,6 +507,7 @@ export class AgentManager {
     id: string,
     prompt: string,
     signal?: AbortSignal,
+    options: ResumeOptions = {},
   ): Promise<AgentRecord | undefined> {
     const record = this.resolve(id);
     if (!record?.session) return undefined;
@@ -513,7 +519,7 @@ export class AgentManager {
     record.error = undefined;
 
     try {
-      const { text, failure } = await resumeAgent(record.session, prompt, {
+      const { text, aborted, failure } = await resumeAgent(record.session, prompt, {
         onToolActivity: (activity) => {
           if (activity.type === "end") record.toolUses++;
         },
@@ -524,6 +530,7 @@ export class AgentManager {
           record.compactionCount++;
           this.onCompact?.(record, info);
         },
+        maxTurns: options.maxTurns,
         signal,
       });
       // Same contract as the spawn path (#144): a failed final turn is an
@@ -535,7 +542,7 @@ export class AgentManager {
         if (this.viewingAgentId !== record.id) this.finalizeClose(record, false);
         return record;
       }
-      record.status = signal?.aborted ? "stopped" : failure ? "error" : "completed";
+      record.status = signal?.aborted ? "stopped" : aborted ? "aborted" : failure ? "error" : "completed";
       if (failure && !signal?.aborted) record.error = failure;
     } catch (err) {
       record.status = "error";

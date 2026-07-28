@@ -17,12 +17,27 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const managerInstances: any[] = [];
+
 vi.mock("../src/agent-runner.js", async () => {
   const actual = await vi.importActual<typeof import("../src/agent-runner.js")>("../src/agent-runner.js");
-  return { ...actual, runAgent: vi.fn() };
+  return { ...actual, runAgent: vi.fn(), resumeAgent: vi.fn() };
 });
 
-import { runAgent } from "../src/agent-runner.js";
+vi.mock("../src/agent-manager.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/agent-manager.js")>("../src/agent-manager.js");
+  return {
+    ...actual,
+    AgentManager: class extends actual.AgentManager {
+      constructor(...args: any[]) {
+        super(...args);
+        managerInstances.push(this);
+      }
+    },
+  };
+});
+
+import { resumeAgent, runAgent } from "../src/agent-runner.js";
 import subagentsExtension from "../src/index.js";
 
 function makePi() {
@@ -47,13 +62,13 @@ function makePi() {
   return { pi, tools, lifecycle, events };
 }
 
-function ctx() {
+function ctx(modelRegistry: any = { find: vi.fn(), getAvailable: vi.fn(() => []) }) {
   return {
     hasUI: false,
     ui: { setStatus: vi.fn(), setWidget: vi.fn(), notify: vi.fn() },
     cwd: process.cwd(),
     model: undefined,
-    modelRegistry: { find: vi.fn(), getAvailable: vi.fn(() => []) },
+    modelRegistry,
     sessionManager: { getSessionId: vi.fn(() => "s1"), getBranch: vi.fn(() => []) },
     getSystemPrompt: vi.fn(() => "parent"),
   } as any;
@@ -68,7 +83,7 @@ const flush = async () => {
 
 // Spawn a real background agent and drive it to status "completed" with
 // resultConsumed=false (only get_subagent_result sets that flag for background).
-async function spawnCompletedBackgroundAgent(tools: Map<string, any>): Promise<string> {
+async function spawnCompletedBackgroundAgent(tools: Map<string, any>, registry?: any): Promise<string> {
   vi.mocked(runAgent).mockResolvedValue({
     responseText: "THE-RESULT-PAYLOAD",
     session: { dispose: vi.fn() } as any,
@@ -80,7 +95,7 @@ async function spawnCompletedBackgroundAgent(tools: Map<string, any>): Promise<s
     { prompt: "go", description: "Review monero_en.rs in depth", subagent_type: "general-purpose", run_in_background: true },
     undefined,
     undefined,
-    ctx(),
+    ctx(registry),
   );
   const id = textOf(spawn).match(/Agent ID: (\S+)/)?.[1];
   expect(id, "background spawn should surface an agent id").toBeTruthy();
@@ -116,6 +131,7 @@ describe("issue #108: unread completed background agents survive session events"
     else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
     if (prevHome == null) delete process.env.HOME;
     else process.env.HOME = prevHome;
+    managerInstances.length = 0;
     rmSync(tmpDir, { recursive: true, force: true });
     rmSync(agentDir, { recursive: true, force: true });
     vi.restoreAllMocks();
@@ -133,6 +149,48 @@ describe("issue #108: unread completed background agents survive session events"
     const out = textOf(res);
     expect(out).not.toContain("Agent not found");
     expect(out).toContain("THE-RESULT-PAYLOAD");
+
+    await lifecycle.get("session_shutdown")?.({}, ctx());
+  });
+
+  it("switches model before resuming an errored agent", async () => {
+    const haikuModel = { provider: "anthropic", id: "claude-haiku-4-5", name: "Claude Haiku 4.5" };
+    const registry = {
+      find: vi.fn((provider: string, modelId: string) => (provider === "anthropic" && modelId === haikuModel.id ? haikuModel : undefined)),
+      getAvailable: vi.fn(() => [haikuModel]),
+    };
+    const { pi, tools, lifecycle } = makePi();
+    subagentsExtension(pi);
+    const id = await spawnCompletedBackgroundAgent(tools, registry);
+    const session = { dispose: vi.fn(), setModel: vi.fn() };
+    const record = (await tools.get("get_subagent_result").execute("tc-read", { agent_id: id }, undefined, undefined, ctx(registry)));
+    expect(textOf(record)).toContain("THE-RESULT-PAYLOAD");
+
+    // Replace the completed session with one that exposes Pi's public model API.
+    // The next resume must use it before starting the resumed turn.
+    const manager = managerInstances[managerInstances.length - 1];
+    const agent = manager.resolve(id);
+    agent.session = session as any;
+
+    vi.mocked(resumeAgent).mockResolvedValue({ text: "resumed on new model" });
+    const result = await tools.get("Agent").execute(
+      "tc-resume-model",
+      {
+        prompt: "continue",
+        description: "continue",
+        subagent_type: "general-purpose",
+        resume: id,
+        model: "anthropic/claude-haiku-4-5",
+        max_turns: 12,
+      },
+      undefined,
+      undefined,
+      ctx(registry),
+    );
+
+    expect(session.setModel).toHaveBeenCalledWith(expect.objectContaining({ provider: "anthropic", id: "claude-haiku-4-5" }));
+    expect(resumeAgent).toHaveBeenCalledWith(session, "continue", expect.objectContaining({ maxTurns: 12 }));
+    expect(textOf(result)).toContain("resumed on new model");
 
     await lifecycle.get("session_shutdown")?.({}, ctx());
   });

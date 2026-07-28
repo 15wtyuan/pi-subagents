@@ -183,7 +183,7 @@ function partialOutputSuffix(record: AgentRecord): string {
  */
 function resumeOnErrorHint(record: AgentRecord): string {
   if (record.status !== "error") return "";
-  return `\n\nThis agent errored, but its session is still alive with everything it read and found. To retry or continue, call the Agent tool with resume="${record.name}" (or id ${record.id}) — that keeps the full context instead of re-reading from scratch.`;
+  return `\n\nThis agent errored, but its session is still alive with everything it read and found. To retry or continue, call the Agent tool with resume="${record.name}" (or id ${record.id}) — that keeps the full context instead of re-reading from scratch. For provider/API errors, resume with a different model to continue from here.`;
 }
 
 /** Human-readable status label for agent completion. */
@@ -849,7 +849,7 @@ Notes:
 - description: 3-5 words (shown in UI). Prompts must be self-contained — the agent has not seen this conversation.
 - Parallel work: one message, multiple Agent calls, run_in_background: true on each. You are notified when background agents finish — never poll or sleep.
 - The result is not shown to the user — summarize it for them. Verify an agent's claimed code changes before reporting work done.
-- resume continues a previous agent by id or name (even after it finished) — prefer it over a fresh spawn for follow-ups or retries on the same task. steer_subagent messages a running one.
+- resume continues a previous agent by id or name (even after it finished) — prefer it over a fresh spawn for follow-ups or retries on the same task. For provider/API failures, resume with a different model to keep context. steer_subagent messages a running one.
 - isolation: "worktree" runs the agent in an isolated git worktree; changes land on a branch.`;
 
   const fullAgentToolDescription = `Launch a new agent to handle complex, multi-step tasks autonomously. Each agent type has specific capabilities and tools available to it.
@@ -873,7 +873,7 @@ If the target is already known, use a direct tool — \`read\` for a known path,
 - Trust but verify: an agent's summary describes what it intended to do, not necessarily what it did. When an agent writes or edits code, check the actual changes before reporting work as done.
 - Use run_in_background for work you don't need immediately. You will be notified when it completes — do NOT poll or sleep waiting for it. Continue with other work or respond to the user instead.
 - Foreground vs background: use foreground (default) when you need the agent's results before you can proceed. Use background when you have genuinely independent work to do in parallel.
-- resume (Agent with resume=<id or name>) continues a previous agent's work — including agents that already finished but weren't closed yet. It keeps the agent's full context (files read, findings), so prefer it over a fresh spawn for follow-ups or retries on the same task. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so its prompt must be self-contained.
+- resume (Agent with resume=<id or name>) continues a previous agent's work — including agents that already finished but weren't closed yet. It keeps the agent's full context (files read, findings), so prefer it over a fresh spawn for follow-ups or retries on the same task. For provider/API failures, resume with a different model to continue the existing context instead of respawning and spending tokens again. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so its prompt must be self-contained.
 - Use steer_subagent to send mid-run messages to a running background agent.
 - Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, etc.), since it is not aware of the user's intent.
 - If an agent's description says it should be used proactively, try to use it without the user having to ask for it first.
@@ -993,7 +993,9 @@ Terse command-style prompts produce shallow, generic work.
       ),
       resume: Type.Optional(
         Type.String({
-          description: "Optional agent ID or name to resume from. Continues from previous context — the agent remembers its prior run. Both ID and the returned Name work.",
+          description:
+            "Optional agent ID or name to resume from. Continues from previous context — the agent remembers its prior run. Both ID and the returned Name work. " +
+            "model and thinking may be passed with resume to switch the session before continuing; omit them to keep its current settings.",
         }),
       ),
       isolated: Type.Optional(
@@ -1261,7 +1263,13 @@ Terse command-style prompts produce shallow, generic work.
         if (!existing.session) {
           return textResult(`Agent "${params.resume}" has no active session to resume.`);
         }
-        const record = await manager.resume(params.resume, params.prompt, signal);
+        if (model && model !== ctx.model) {
+          await existing.session.setModel(model);
+        }
+        if (thinking) {
+          existing.session.setThinkingLevel(thinking);
+        }
+        const record = await manager.resume(params.resume, params.prompt, signal, { maxTurns: effectiveMaxTurns });
         if (!record) {
           return textResult(`Failed to resume agent "${params.resume}".`);
         }

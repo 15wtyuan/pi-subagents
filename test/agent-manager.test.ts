@@ -426,6 +426,30 @@ describe("AgentManager — lifetime usage + compaction count are eagerly initial
     expect(manager.getRecord(id)!.compactionCount).toBe(2);
   });
 
+  it("resume() applies maxTurns only to the resumed turn", async () => {
+    manager = new AgentManager();
+    const session = { ...mockSession() };
+    vi.mocked(runAgent).mockResolvedValue({
+      responseText: "first",
+      session: session as any,
+      aborted: false,
+      steered: false,
+    });
+
+    const id = manager.spawn(mockPi, mockCtx, "general-purpose", "test", {
+      description: "test",
+      isBackground: true,
+    });
+    await manager.getRecord(id)!.promise;
+
+    const { resumeAgent: resumeMock } = await import("../src/agent-runner.js");
+    vi.mocked(resumeMock).mockResolvedValue({ text: "second" });
+
+    await manager.resume(id, "more", undefined, { maxTurns: 7 });
+
+    expect(resumeMock).toHaveBeenCalledWith(session, "more", expect.objectContaining({ maxTurns: 7 }));
+  });
+
   it("resume() also accumulates usage and increments compactions on the same record", async () => {
     manager = new AgentManager();
 
