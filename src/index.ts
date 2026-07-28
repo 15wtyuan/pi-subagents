@@ -1548,11 +1548,13 @@ Terse command-style prompts produce shallow, generic work.
       }
 
       // Mark result as delivered IMMEDIATELY when the status is terminal —
-      // before building the output string.  This ensures cancelNudge fires in
-      // the same microtask chain as the promise resolution, cancelling the
-      // completion nudge timer before it can fire.  On abort (wait cancelled),
-      // the abortable call above throws before we reach here, so the completion
+      // before building the output string.  On abort (wait cancelled), the
+      // abortable call above throws before we reach here, so the completion
       // path will still deliver exactly one notify via tryMarkNotified.
+      // cancelNudge here only clears an individual-nudge timer (keyed by id);
+      // group nudges are keyed by `group:<ids>` and are NOT cancelled here —
+      // they are filtered out at send time by tryMarkNotified (CAS-at-send),
+      // so a pulled agent is skipped from any pending group delivery.
       if (record.status !== "running" && record.status !== "queued") {
         record.notified = true;
         cancelNudge(record.id);
