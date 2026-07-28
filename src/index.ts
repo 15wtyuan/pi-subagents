@@ -202,8 +202,15 @@ function escapeXml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** CAS latch: atomically marks a record as notified. Returns true iff this caller won. */
+function tryMarkNotified(record: AgentRecord): boolean {
+  if (record.notified) return false;
+  record.notified = true;
+  return true;
+}
+
 /** Format a structured task notification matching Claude Code's <task-notification> XML. */
-function formatTaskNotification(record: AgentRecord, resultMaxLen: number): string {
+function formatTaskNotification(record: AgentRecord): string {
   const status = getStatusLabel(record.status, record.error);
   const durationMs = record.completedAt ? record.completedAt - record.startedAt : 0;
   const totalTokens = getLifetimeTotal(record.lifetimeUsage);
@@ -211,11 +218,7 @@ function formatTaskNotification(record: AgentRecord, resultMaxLen: number): stri
   const ctxXml = contextPercent !== null ? `<context_percent>${Math.round(contextPercent)}</context_percent>` : "";
   const compactXml = record.compactionCount ? `<compactions>${record.compactionCount}</compactions>` : "";
 
-  const resultPreview = record.result
-    ? record.result.length > resultMaxLen
-      ? record.result.slice(0, resultMaxLen) + "\n...(truncated, use get_subagent_result for full output)"
-      : record.result
-    : "No output.";
+  const resultBody = record.result?.trim() ? record.result : "No output.";
 
   return [
     `<task-notification>`,
@@ -224,7 +227,7 @@ function formatTaskNotification(record: AgentRecord, resultMaxLen: number): stri
     record.outputFile ? `<output-file>${escapeXml(record.outputFile)}</output-file>` : null,
     `<status>${escapeXml(status)}</status>`,
     `<summary>Agent "${escapeXml(record.name)}" (${escapeXml(record.description)}) ${record.status}${getStatusNote(record.status)}</summary>`,
-    `<result>${escapeXml(resultPreview)}</result>`,
+    `<result>${escapeXml(resultBody)}</result>`,
     `<usage><total_tokens>${totalTokens}</total_tokens><tool_uses>${record.toolUses}</tool_uses>${ctxXml}${compactXml}<duration_ms>${durationMs}</duration_ms></usage>`,
     `</task-notification>`,
   ].filter(Boolean).join('\n');
@@ -364,9 +367,9 @@ export default function (pi: ExtensionAPI) {
 
   // ---- Individual nudge helper (async join mode) ----
   function emitIndividualNudge(record: AgentRecord) {
-    if (record.notified) return;  // re-check at send time
+    if (!tryMarkNotified(record)) return;
 
-    const notification = formatTaskNotification(record, 500);
+    const notification = formatTaskNotification(record);
     // On error, nudge the parent to resume instead of starting fresh.
     const footer = (record.outputFile ? `\nFull transcript available at: ${record.outputFile}` : '') + resumeOnErrorHint(record);
 
@@ -393,24 +396,25 @@ export default function (pi: ExtensionAPI) {
 
       const groupKey = `group:${records.map(r => r.id).join(",")}`;
       scheduleNudge(groupKey, () => {
-        // Re-check at send time
-        const unconsumed = records.filter(r => !r.notified);
-        if (unconsumed.length === 0) { widget.update(); return; }
+        // Filter not-yet-notified, then CAS each at send time
+        const unnotified = records.filter(r => !r.notified);
+        const toSend = unnotified.filter(r => tryMarkNotified(r));
+        if (toSend.length === 0) { widget.update(); return; }
 
-        const notifications = unconsumed.map(r => formatTaskNotification(r, 300)).join('\n\n');
+        const notifications = toSend.map(r => formatTaskNotification(r)).join('\n\n');
         const label = partial
-          ? `${unconsumed.length} agent(s) finished (partial — others still running)`
-          : `${unconsumed.length} agent(s) finished`;
+          ? `${toSend.length} agent(s) finished (partial — others still running)`
+          : `${toSend.length} agent(s) finished`;
 
-        const [first, ...rest] = unconsumed;
-        const details = buildNotificationDetails(first, 300, agentActivity.get(first.id));
+        const [first, ...rest] = toSend;
+        const details = buildNotificationDetails(first, 500, agentActivity.get(first.id));
         if (rest.length > 0) {
-          details.others = rest.map(r => buildNotificationDetails(r, 300, agentActivity.get(r.id)));
+          details.others = rest.map(r => buildNotificationDetails(r, 500, agentActivity.get(r.id)));
         }
 
         pi.sendMessage<NotificationDetails>({
           customType: "subagent-notification",
-          content: `Background agent group completed: ${label}\n\n${notifications}\n\nUse get_subagent_result for full output.` + unconsumed.map(r => resumeOnErrorHint(r)).join(""),
+          content: `Background agent group completed: ${label}\n\n${notifications}` + toSend.map(r => resumeOnErrorHint(r)).join(""),
           display: true,
           details,
         }, { deliverAs: "followUp", triggerTurn: true });
