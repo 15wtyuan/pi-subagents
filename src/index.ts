@@ -175,6 +175,17 @@ function partialOutputSuffix(record: AgentRecord): string {
   return partial ? `\n\nPartial output before the failure:\n${partial}` : "";
 }
 
+/**
+ * Nudge the parent to resume an agent that errored. At error time the parent
+ * most often wants to retry or dig deeper, and resume preserves the sub-agent's
+ * accumulated context (files read, findings) instead of starting fresh. Empty
+ * for non-error outcomes — keeps it signal, not noise.
+ */
+function resumeOnErrorHint(record: AgentRecord): string {
+  if (record.status !== "error") return "";
+  return `\n\nThis agent errored, but its session is still alive with everything it read and found. To retry or continue, call the Agent tool with resume="${record.name}" (or id ${record.id}) — that keeps the full context instead of re-reading from scratch.`;
+}
+
 /** Human-readable status label for agent completion. */
 function getStatusLabel(status: string, error?: string): string {
   switch (status) {
@@ -356,7 +367,8 @@ export default function (pi: ExtensionAPI) {
     if (record.resultConsumed) return;  // re-check at send time
 
     const notification = formatTaskNotification(record, 500);
-    const footer = record.outputFile ? `\nFull transcript available at: ${record.outputFile}` : '';
+    // On error, nudge the parent to resume instead of starting fresh.
+    const footer = (record.outputFile ? `\nFull transcript available at: ${record.outputFile}` : '') + resumeOnErrorHint(record);
 
     pi.sendMessage<NotificationDetails>({
       customType: "subagent-notification",
@@ -398,7 +410,7 @@ export default function (pi: ExtensionAPI) {
 
         pi.sendMessage<NotificationDetails>({
           customType: "subagent-notification",
-          content: `Background agent group completed: ${label}\n\n${notifications}\n\nUse get_subagent_result for full output.`,
+          content: `Background agent group completed: ${label}\n\n${notifications}\n\nUse get_subagent_result for full output.` + unconsumed.map(r => resumeOnErrorHint(r)).join(""),
           display: true,
           details,
         }, { deliverAs: "followUp", triggerTurn: true });
@@ -837,7 +849,7 @@ Notes:
 - description: 3-5 words (shown in UI). Prompts must be self-contained — the agent has not seen this conversation.
 - Parallel work: one message, multiple Agent calls, run_in_background: true on each. You are notified when background agents finish — never poll or sleep.
 - The result is not shown to the user — summarize it for them. Verify an agent's claimed code changes before reporting work done.
-- resume continues a previous agent by ID; steer_subagent messages a running one.
+- resume continues a previous agent by id or name (even after it finished) — prefer it over a fresh spawn for follow-ups or retries on the same task. steer_subagent messages a running one.
 - isolation: "worktree" runs the agent in an isolated git worktree; changes land on a branch.`;
 
   const fullAgentToolDescription = `Launch a new agent to handle complex, multi-step tasks autonomously. Each agent type has specific capabilities and tools available to it.
@@ -861,7 +873,7 @@ If the target is already known, use a direct tool — \`read\` for a known path,
 - Trust but verify: an agent's summary describes what it intended to do, not necessarily what it did. When an agent writes or edits code, check the actual changes before reporting work as done.
 - Use run_in_background for work you don't need immediately. You will be notified when it completes — do NOT poll or sleep waiting for it. Continue with other work or respond to the user instead.
 - Foreground vs background: use foreground (default) when you need the agent's results before you can proceed. Use background when you have genuinely independent work to do in parallel.
-- Use resume with an agent ID or name to continue a previous agent's work — including agents that already finished but were not closed yet. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so the prompt must be self-contained.
+- resume (Agent with resume=<id or name>) continues a previous agent's work — including agents that already finished but weren't closed yet. It keeps the agent's full context (files read, findings), so prefer it over a fresh spawn for follow-ups or retries on the same task. A new (non-resume) Agent call starts a fresh agent with no memory of prior runs, so its prompt must be self-contained.
 - Use steer_subagent to send mid-run messages to a running background agent.
 - Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, etc.), since it is not aware of the user's intent.
 - If an agent's description says it should be used proactively, try to use it without the user having to ask for it first.
@@ -1256,7 +1268,7 @@ Terse command-style prompts produce shallow, generic work.
         // A failed resume surfaces the error, plus any partial output THIS
         // resume produced (never the previous turn's answer, #144).
         if (record.status === "error") {
-          return textResult(`Agent failed: ${record.error}${partialOutputSuffix(record)}`, buildDetails(detailBase, record));
+          return textResult(`Agent failed: ${record.error}${partialOutputSuffix(record)}${resumeOnErrorHint(record)}`, buildDetails(detailBase, record));
         }
         return textResult(
           record.result?.trim() || "No output.",
@@ -1462,7 +1474,7 @@ Terse command-style prompts produce shallow, generic work.
 
       if (record.status === "error") {
         // Error headline + any partial output the run produced before failing.
-        return textResult(`${fallbackNote}Agent failed: ${record.error}${partialOutputSuffix(record)}`, details);
+        return textResult(`${fallbackNote}Agent failed: ${record.error}${partialOutputSuffix(record)}${resumeOnErrorHint(record)}`, details);
       }
 
       const durationMs = (record.completedAt ?? Date.now()) - record.startedAt;
@@ -1538,7 +1550,7 @@ Terse command-style prompts produce shallow, generic work.
       if (record.status === "running") {
         output += "Agent is still running. Use wait: true or check back later.";
       } else if (record.status === "error") {
-        output += `Error: ${record.error}${partialOutputSuffix(record)}`;
+        output += `Error: ${record.error}${partialOutputSuffix(record)}${resumeOnErrorHint(record)}`;
       } else {
         output += record.result?.trim() || "No output.";
       }
