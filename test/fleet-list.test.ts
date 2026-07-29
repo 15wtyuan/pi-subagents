@@ -366,12 +366,13 @@ describe("FleetList rendering", () => {
 });
 
 describe("FleetList presentation lifecycle", () => {
-  it("Enter on 'main' just deactivates (no overlay)", () => {
+  it("Enter on 'main' restores main without leaving nav focus", () => {
     const h = harness([makeRecord()]);
     h.press(DOWN); // active, index 0 (main)
     h.press(ENTER);
     expect(h.presented()).toBe(false); // never presented an agent
-    expect(h.render().some(l => l.includes("←/↓ agents"))).toBe(true);
+    // Still in fleet nav — border hint stays active 
+    expect(h.render().some(l => l.includes("enter switch"))).toBe(true);
   });
 
   it("Enter on an agent presents that agent's session and marks it viewed", () => {
@@ -384,18 +385,28 @@ describe("FleetList presentation lifecycle", () => {
 
     expect(h.renderedSession()).toBe(session);
     expect(h.manager.setViewingAgent).toHaveBeenCalledWith("live");
+    // Selection stays in the fleet bar so the next ↑/↓ continues from here.
+    expect(h.render().some(l => l.includes("enter switch"))).toBe(true);
+    expect(h.render().find(l => l.includes("the one"))).toContain("●");
   });
 
-  it("keeps responding to fleet-bar keys while an agent is presented (can switch/return)", () => {
-    const session = { id: "sess-live" } as any;
-    const agents = [makeRecord({ id: "live", description: "the one", session })];
+  it("keeps nav focus after Enter so arrows switch without re-activating", () => {
+    const sa = { id: "sess-a" } as any;
+    const sb = { id: "sess-b" } as any;
+    const agents = [
+      makeRecord({ id: "a", description: "first", session: sa, startedAt: 2000 }),
+      makeRecord({ id: "b", description: "second", session: sb, startedAt: 1000 }),
+    ];
     const h = harness(agents);
     h.press(DOWN);  // activate (main)
-    h.press(DOWN);  // → the agent
-    h.press(ENTER); // present it
-    // Unlike the old overlay, the fleet bar stays live: ↓ at an empty prompt
-    // re-activates nav so the user can switch agents or return to main.
+    h.press(DOWN);  // → a
+    h.press(ENTER); // present a — stay in nav
+    expect(h.renderedSession()).toBe(sa);
+    // Direct ↓ (no re-activate) moves to b; Enter switches the view.
     expect(h.press(DOWN)).toEqual({ consume: true });
+    h.press(ENTER);
+    expect(h.renderedSession()).toBe(sb);
+    expect(h.manager.setViewingAgent).toHaveBeenLastCalledWith("b");
   });
 
   it("returns to the main session when 'main' is selected", () => {
@@ -407,20 +418,21 @@ describe("FleetList presentation lifecycle", () => {
     h.press(ENTER); // present it
     expect(h.renderedSession()).toBe(session);
 
-    h.press(DOWN);  // re-activate nav (prompt empty); selection resets to main (index 0)
-    h.press(ENTER); // select main → restore
+    h.press(UP);    // still active → move selection to main
+    h.press(ENTER); // restore
     expect(h.renderedSession()).toBeUndefined();       // back to main session
     expect(h.manager.setViewingAgent).toHaveBeenLastCalledWith(undefined);
+    expect(h.render().some(l => l.includes("enter switch"))).toBe(true); // still in nav
   });
 
   it("finalizes a closing agent's pending-close when returning to main", () => {
     const session = { id: "sess-c" } as any;
     const agents = [makeRecord({ id: "c", description: "winding down", status: "running", session })];
     const h = harness(agents);
-    h.press(DOWN); h.press(DOWN); h.press(ENTER); // present c
+    h.press(DOWN); h.press(DOWN); h.press(ENTER); // present c (nav stays active)
     // c is closed while viewed → pending-close.
     agents[0] = makeRecord({ id: "c", description: "winding down", status: "stopped", closing: true, session });
-    h.press(DOWN); h.press(ENTER);   // re-activate (selection resets to main) → return to main
+    h.press(UP); h.press(ENTER);   // still active → main → restore
     expect(h.manager.confirmClose).toHaveBeenCalledWith("c");
     expect(h.renderedSession()).toBeUndefined();
   });
@@ -439,8 +451,8 @@ describe("FleetList presentation lifecycle", () => {
     expect(h.renderedSession()).toBe(sa);
     // a is closed while viewed → pending-close.
     agents[0] = makeRecord({ id: "a", description: "first", status: "stopped", closing: true, session: sa, startedAt: 2000 });
-    // Switch to b.
-    h.press(DOWN); h.press(DOWN); h.press(DOWN); h.press(ENTER); // nav to b, present it
+    // Still active on a → one ↓ lands on b, Enter presents it.
+    h.press(DOWN); h.press(ENTER);
     expect(h.manager.confirmClose).toHaveBeenCalledWith("a");
     expect(h.renderedSession()).toBe(sb);
     expect(h.manager.setViewingAgent).toHaveBeenLastCalledWith("b");

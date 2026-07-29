@@ -3,8 +3,9 @@
  *
  * Shows `main` + each running/queued subagent as a navigable list. Pressing ↓ (or
  * ←) at an empty prompt activates the list; ↑/↓ move the selection (filled ● marker),
- * Enter opens the selected agent's live conversation overlay, Esc returns to the prompt.
- * The SessionView overlay stays open when its agent finishes; ended agents persist until closed.
+ * Enter switches the main TUI to the selected agent (or back to main) without leaving
+ * nav focus — Esc / ↑ above main / any typing key returns focus to the prompt.
+ * Ended agents persist until closed.
  *
  * Mechanics (see plan): the list is a `belowEditor` widget (render-only), and ALL key
  * handling goes through `onTerminalInput` — which fires before the focused editor and
@@ -301,10 +302,11 @@ export class FleetList {
     const entry = this.roster()[this.selectedIndex];
     if (!this.ui) return;
 
-    // `main` → return the main TUI to the foreground.
+    // Switch the rendered session only — keep nav active so the user can keep
+    // arrowing between agents without re-entering the list. Esc / ↑-past-main /
+    // any typing key still drops focus back to the prompt.
     if (!entry || entry.kind === "main") {
       this.restoreToMain();
-      this.deactivate();
       return;
     }
 
@@ -314,14 +316,10 @@ export class FleetList {
       return;
     }
 
-    // Already presenting this agent → just collapse nav, stay on it.
-    if (this.presentedId === record.id) {
-      this.deactivate();
-      return;
-    }
+    // Already presenting this agent — nothing to switch; stay in nav.
+    if (this.presentedId === record.id) return;
 
     this.presentTo(record);
-    this.deactivate();
   }
 
   /**
