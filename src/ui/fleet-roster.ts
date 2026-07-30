@@ -162,6 +162,12 @@ function renderAgentRow(
     `  ${record.description}${closingTag}  ${theme.fg("dim", `(${getDisplayName(record.type)})`)}`;
   const tokens = getLifetimeTotal(activityById.get(record.id)?.lifetimeUsage ?? record.lifetimeUsage);
   const elapsedMs = (record.completedAt ?? Date.now()) - record.startedAt;
-  const right = theme.fg("dim", `${formatFleetElapsed(elapsedMs)} · ${formatFleetTokens(tokens)}`);
+  // Always show the agent's live model id (read from the session, not a spawn-time
+  // snapshot, so mid-session model changes are reflected). Leads the stats —
+  // same position as the Agent tool-result render.
+  const stats = [formatFleetElapsed(elapsedMs), formatFleetTokens(tokens)];
+  const modelId = record.session?.model?.id;
+  if (modelId) stats.unshift(modelId);
+  const right = theme.fg("dim", stats.join(" · "));
   return rightAlign(left, right, width);
 }

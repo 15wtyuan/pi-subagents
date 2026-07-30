@@ -5,7 +5,7 @@ import { SPINNER } from "../src/ui/agent-widget.js";
 import { agentRecords, buildRoster, renderFleetBar, statusIcon } from "../src/ui/fleet-roster.js";
 
 const theme = { fg: (c: string, s: string) => `<${c}>${s}</${c}>`, bold: (s: string) => `*${s}*` };
-const FAKE_SESSION = { subscribe: () => () => {}, messages: [] };
+const FAKE_SESSION = { subscribe: () => () => {}, messages: [], model: { id: "claude-haiku-4-5" } };
 
 function makeRecord(over: Partial<AgentRecord> = {}): AgentRecord {
   return {
@@ -64,5 +64,34 @@ describe("fleet-roster", () => {
     });
     expect(bar.join("\n")).toContain("brave-otter");
     expect(bar.join("\n")).toContain("closing");
+  });
+
+  it("always shows the live session model id for every agent row", () => {
+    const bar = renderFleetBar({
+      roster: buildRoster(fakeManager([makeRecord({
+        session: { ...FAKE_SESSION, model: { id: "claude-sonnet-4-6" } } as any,
+      })])),
+      selectedIndex: 0,
+      active: false,
+      width: 200,
+      theme,
+      activityById: new Map(),
+    });
+    expect(bar.join("\n")).toContain("claude-sonnet-4-6");
+  });
+
+  it("does not show a model entry when the session has no model selected yet", () => {
+    const bar = renderFleetBar({
+      roster: buildRoster(fakeManager([makeRecord({
+        session: { ...FAKE_SESSION, model: undefined } as any,
+      })])),
+      selectedIndex: 0,
+      active: false,
+      width: 200,
+      theme,
+      activityById: new Map(),
+    });
+    expect(bar.join("\n")).not.toContain("claude-haiku");
+    expect(bar.join("\n")).not.toContain("haiku");
   });
 });
