@@ -187,6 +187,20 @@ export class FleetList {
     if (this.selectedIndex < 0) this.selectedIndex = 0;
   }
 
+  /**
+   * Roster index of the agent currently presented in the main TUI — `0` (`main`)
+   * when nothing is presented, or when the presented agent has left the roster
+   * (closed / main session switched). Drives the inactive bar's `●` so the
+   * marker always reflects what the user is actually viewing, never where the
+   * nav cursor last wandered.
+   */
+  private presentedIndex(): number {
+    const id = this.presentedId;
+    if (id === undefined) return 0;
+    const idx = this.roster().findIndex(e => e.kind === "agent" && e.record.id === id);
+    return idx === -1 ? 0 : idx;
+  }
+
   // ---- Key handling ----
 
   /** Returns `{consume:true}` to swallow a key, or undefined to let it through. */
@@ -217,7 +231,10 @@ export class FleetList {
       const isActivator = matchesKey(data, "down") || matchesKey(data, "left");
       if (isActivator && agentRecords(this.manager).length > 0 && this.ui.getEditorText() === "") {
         this.active = true;
-        this.selectedIndex = 0;
+        // Resume nav at the agent the main TUI is presenting (or `main`) so
+        // re-entering the list after viewing a subagent starts there, not back
+        // at the top — matching what the inactive marker already shows.
+        this.selectedIndex = this.presentedIndex();
         this.update();
         return { consume: true };
       }
@@ -232,7 +249,7 @@ export class FleetList {
         this.isEditorCursorOnLastLine()
       ) {
         this.active = true;
-        this.selectedIndex = 0;
+        this.selectedIndex = this.presentedIndex();
         this.update();
         return { consume: true };
       }
@@ -293,7 +310,9 @@ export class FleetList {
   }
 
   private deactivate(): void {
-    // Keep selectedIndex so the highlight stays on the agent the user just opened.
+    // The inactive highlight tracks `presentedId` (see renderBar), not the nav
+    // cursor, so there is nothing to preserve here — activation re-syncs the
+    // cursor to the presented agent anyway.
     this.active = false;
     this.update();
   }
@@ -417,7 +436,11 @@ export class FleetList {
   private renderBar(width: number, theme: Theme): string[] {
     return renderFleetBar({
       roster: this.roster(),
-      selectedIndex: this.selectedIndex,
+      // While inactive the marker tracks the session the user is actually
+      // viewing (presentedId), not the nav cursor — so the ● stays on the
+      // subagent they switched to even after arrowing away and leaving nav.
+      // Active nav still uses the live cursor.
+      selectedIndex: this.active ? this.selectedIndex : this.presentedIndex(),
       active: this.active,
       width,
       theme,

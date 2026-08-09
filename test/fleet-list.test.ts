@@ -409,6 +409,48 @@ describe("FleetList presentation lifecycle", () => {
     expect(h.manager.setViewingAgent).toHaveBeenLastCalledWith("b");
   });
 
+  it("inactive marker tracks the presented agent after nav exits", () => {
+    const sa = { id: "sess-a" } as any;
+    const sb = { id: "sess-b" } as any;
+    const agents = [
+      makeRecord({ id: "a", description: "first", session: sa, startedAt: 2000 }),
+      makeRecord({ id: "b", description: "second", session: sb, startedAt: 1000 }),
+    ];
+    const h = harness(agents);
+    h.press(DOWN);  // activate (main)
+    h.press(DOWN);  // → a
+    h.press(ENTER); // present a — nav stays active on a
+    // Arrow up to main, then up-past-main to leave nav: the cursor is now on
+    // main, but the user is still viewing a. The inactive ● must stay on a.
+    h.press(UP);    // → main (index 0)
+    h.press(UP);    // up-past-main → deactivate
+    expect(h.render().some(l => l.includes("←/↓ agents"))).toBe(true); // inactive
+    expect(h.render().find(l => l.includes("first"))).toContain("●");
+    expect(h.render().find(l => l.includes("main"))).toContain("○");
+  });
+
+  it("re-activating nav resumes at the presented agent, not main", () => {
+    const sa = { id: "sess-a" } as any;
+    const agents = [makeRecord({ id: "a", description: "first", session: sa, startedAt: 2000 })];
+    const h = harness(agents);
+    h.press(DOWN); h.press(DOWN); h.press(ENTER); // present a (active, idx 1)
+    h.press(ESC);    // deactivate — inactive ● on a
+    h.press(DOWN);   // re-activate
+    expect(h.render().some(l => l.includes("enter switch"))).toBe(true); // active again
+    expect(h.render().find(l => l.includes("first"))).toContain("●");
+    expect(h.render().find(l => l.includes("main"))).toContain("○");
+  });
+
+  it("presenting via the /agents menu moves the inactive marker to that agent", () => {
+    const sa = { id: "sess-a" } as any;
+    const agents = [makeRecord({ id: "a", description: "first", session: sa, startedAt: 2000 })];
+    const h = harness(agents);
+    h.fleet.presentAgent(agents[0]); // menu path — never activates nav
+    expect(h.renderedSession()).toBe(sa);
+    expect(h.render().find(l => l.includes("first"))).toContain("●");
+    expect(h.render().find(l => l.includes("main"))).toContain("○");
+  });
+
   it("returns to the main session when 'main' is selected", () => {
     const session = { id: "sess-live" } as any;
     const agents = [makeRecord({ id: "live", description: "the one", session })];
